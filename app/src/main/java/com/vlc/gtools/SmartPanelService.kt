@@ -7,9 +7,6 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
-import android.view.View
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,9 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,7 +37,9 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,8 +53,19 @@ class SmartPanelService : LifecycleService() {
         const val EXPANDED = 1
     }
 
+    /** Minimal lifecycle + savedstate owner so Compose can run in an overlay window. */
+    private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
+        private val reg = LifecycleRegistry(this)
+        private val saved = SavedStateRegistryController.create(this)
+        override val lifecycle: Lifecycle get() = reg
+        override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
+        fun create() { saved.performRestore(null); reg.handleLifecycleEvent(Lifecycle.Event.ON_CREATE) }
+        fun destroy() { reg.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }
+    }
+
     private lateinit var wm: WindowManager
     private var root: ComposeView? = null
+    private var owner: OverlayOwner? = null
     private val main = Handler(Looper.getMainLooper())
     private var mode by mutableStateOf(COLLAPSED)
     private var statTemp by mutableStateOf("--")
@@ -71,7 +79,7 @@ class SmartPanelService : LifecycleService() {
                 try {
                     val s = Engine(prefs()) { }.stats(pkg)
                     main.post {
-                        statTemp = s.temp?.let { "${it}°C" } ?: "--"
+                        statTemp = s.temp?.let { "$it°C" } ?: "--"
                         statRam = s.ramMb?.let { "$it MB" } ?: "--"
                         statBatt = s.level?.let { "$it%" } ?: "--"
                     }
@@ -87,7 +95,12 @@ class SmartPanelService : LifecycleService() {
         super.onCreate()
         running = true
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        root = createOverlayView()
+        owner = OverlayOwner().apply { create() }
+        root = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(owner)
+            setViewTreeSavedStateRegistryOwner(owner)
+            setContent { PanelOverlay() }
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -102,44 +115,6 @@ class SmartPanelService : LifecycleService() {
         wm.addView(root, params)
         attachDrag(params)
         main.postDelayed(ticker, 1000)
-    }
-
-    /** Compose content needs lifecycle/savedstate owners even outside an Activity window. */
-    private fun createOverlayView(): ComposeView {
-        val owner = object : LifecycleOwner {
-            private val reg = LifecycleRegistry(this)
-            override fun getLifecycle(): Lifecycle = reg
-        }
-        val holder = FrameLayout(this)
-        holder.addView(
-            ComposeView(this).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
-                setContent { PanelOverlay() }
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-                )
-            },
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        )
-        holder.setViewTreeLifecycleOwner(owner)
-        holder.setViewTreeSavedStateRegistryOwner(owner)
-        owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        holder.tag = holder // keep strong ref
-        @Suppress("UNCHECKED_CAST")
-        val real = holder.getChildAt(0) as ComposeView
-        // Compose resolves state through the view tree; point owners directly on it too
-        real.setViewTreeLifecycleOwner(owner)
-        real.setViewTreeSavedStateRegistryOwner(owner)
-        // Return the holder as the window view but expose ComposeView for drag/content
-        holder.setTag(R.id.overlay_host, real)
-        return OverlayHost(holder, real, owner)
-    }
-
-    private class OverlayHost(
-        val container: FrameLayout, val compose: ComposeView, val owner: LifecycleOwner
-    ) : androidx.compose.ui.platform.AbstractComposeView(container.context) {
-        override var shouldCreateCompositionOnAttachedToWindow: Boolean = false
-        @Composable override fun Content() { /* content lives in child compose view */ }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -193,6 +168,8 @@ class SmartPanelService : LifecycleService() {
         main.removeCallbacks(ticker)
         try { root?.let { wm.removeView(it) } } catch (_: Throwable) {}
         root = null
+        owner?.destroy()
+        owner = null
         super.onDestroy()
     }
 
