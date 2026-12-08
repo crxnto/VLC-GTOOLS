@@ -1,5 +1,7 @@
 package com.vlc.gtools
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -35,7 +38,7 @@ data class GameEntry(val pkg: String, val name: String)
 
 @Composable
 fun GameCard(
-    name: String, pkg: String, fps: Int, selected: Boolean, defaultBuiltIn: Boolean,
+    name: String, pkg: String, fps: Int, selected: Boolean,
     onSelect: () -> Unit, onLaunch: () -> Unit, onRemove: (() -> Unit)? = null
 ) {
     Box(
@@ -50,7 +53,7 @@ fun GameCard(
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(name, color = Txt, fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(name, color = Txt, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     T(pkg, 10, Muted)
                 }
                 Pill("$fps FPS", if (selected) Accent else Muted) {}
@@ -78,13 +81,12 @@ fun GameSpace(vm: VM) {
             Btn("ADD GAME +", true, Modifier.weight(1f)) { vm.loadInstalled(); picker = true }
             Pill("REFRESH LIBRARY", Muted) { vm.loadGames() }
         }
-        Text("LIBRARY (${vm.games.size})", color = Muted, fontSize = 11.sp, fontFamily = Mono, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Text("LIBRARY (${vm.games.size})", color = Muted, fontSize = 11.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
         vm.games.forEach { g ->
             GameCard(
                 name = g.name, pkg = g.pkg,
                 fps = vm.profileFps(g.pkg),
                 selected = vm.pkg == g.pkg,
-                defaultBuiltIn = GAME_PKGS.any { it.first == g.pkg },
                 onSelect = { vm.choosePkg(g.pkg) },
                 onLaunch = { vm.boost() },
                 onRemove = if (GAME_PKGS.any { it.first == g.pkg }) null else { { confirmRemove = g } }
