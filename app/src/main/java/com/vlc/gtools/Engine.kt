@@ -15,7 +15,10 @@ val FEATURES = listOf(
     Triple("batt", "Unrestrict battery", "no standby limits for the game"),
     Triple("anim", "Animations off", "window/transition/animator = 0"),
     Triple("dnd", "Do Not Disturb", "silence popups while playing"),
-    Triple("notice", "Hide heads-up", "no banner notifications")
+    Triple("notice", "Hide heads-up", "no banner notifications"),
+    Triple("thermal", "Thermal relief", "override thermal throttling while playing"),
+    Triple("wifi", "WiFi scan boost", "disable WiFi scan throttling"),
+    Triple("saver", "Adaptive saver off", "stop adaptive power saving")
 )
 
 class Engine(private val p: SharedPreferences, private val log: (String) -> Unit) {
@@ -29,7 +32,8 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         "global" to "heads_up_notifications_enabled",
         "global" to "adaptive_battery_management_enabled",
         "global" to "angle_gl_driver_selection_pkgs",
-        "global" to "angle_gl_driver_selection_values"
+        "global" to "angle_gl_driver_selection_values",
+        "global" to "wifi_scan_throttle_enabled"
     )
 
     private fun sh(c: String) = Adb.sh(c)
@@ -55,6 +59,32 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         log("Snapshot saved")
     }
 
+    /** True when GameManagerService really reports the requested downscale for pkg. */
+    private fun scaleVerified(pkg: String, d: String): Boolean {
+        val dump = sh("dumpsys game")
+        if (dump.isBlank()) return false
+        val s = dump.lowercase(Locale.US)
+        val dv = d.trimEnd('0').trimEnd('.')
+        return s.contains("downscale") && s.contains(pkg.lowercase(Locale.US)) &&
+            (s.contains(d) || s.contains(dv))
+    }
+
+    /** Fallback: shrink the whole display so the game renders at a lower resolution. */
+    private fun wmDownscale(f: Float): Boolean {
+        val cur = sh("wm size")
+        val override = Regex("Override size: (\\d+x\\d+)").find(cur)?.groupValues?.get(1)
+        val base = override
+            ?: Regex("Physical size: (\\d+x\\d+)").find(cur)?.groupValues?.get(1)
+            ?: return false
+        val m = Regex("(\\d+)x(\\d+)").find(base) ?: return false
+        val tw = (m.groupValues[1].toInt() * f).toInt()
+        val th = (m.groupValues[2].toInt() * f).toInt()
+        val o = sh("wm size ${tw}x${th}")
+        if (bad(o)) return false
+        p.edit().putBoolean("wm_set", true).apply()
+        return true
+    }
+
     fun boost(pkg: String, fps: Int, ds: Float, render: String, f: Set<String>) {
         snapshot()
         if ("clean" in f) {
@@ -64,13 +94,23 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         sh("cmd game reset $pkg")
         val d = String.format(Locale.US, "%.2f", ds)
         var o = sh("cmd game set --mode performance --downscale $d --fps $fps $pkg")
-        if (bad(o)) o = sh("cmd game set --mode performance --fps $fps $pkg")
-        if (bad(o)) o = sh("cmd game set --mode performance $pkg")
-        if (bad(o)) {
-            o = sh("cmd game mode performance $pkg")
-            if (bad(o)) o = sh("cmd game mode 2 $pkg")
+        var scaleOk = !bad(o) && scaleVerified(pkg, d)
+        if (!scaleOk) {
+            o = sh("cmd game set --downscale $d $pkg")
+            scaleOk = !bad(o) && scaleVerified(pkg, d)
         }
-        log(if (bad(o)) "Game mode: failed (${o.take(60)})" else "Game mode: performance, ${fps}fps, scale $d")
+        var usedWm = false
+        if (!scaleOk && ds < 1.0f) {
+            usedWm = wmDownscale(ds)
+            scaleOk = usedWm
+        }
+        log(
+            when {
+                scaleOk && usedWm -> "Downscale $d via display scaling (game cmd unsupported)"
+                scaleOk -> "Game mode: performance, ${fps}fps, scale $d"
+                else -> "Game mode: performance ${fps}fps; downscale not supported on this ROM"
+            }
+        )
 
         sh("settings put system peak_refresh_rate $fps.0")
         sh("settings put system min_refresh_rate ${if (fps >= 60) 60 else fps}.0")
@@ -81,6 +121,19 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
             "angle" -> { setRenderer(pkg, "angle"); log("Renderer: ANGLE (OpenGL on Vulkan)") }
         }
         if ("perf" in f) { sh("cmd power set-fixed-performance-mode-enabled true"); log("Fixed performance on") }
+        if ("thermal" in f) {
+            sh("cmd thermalservice override-status 0")
+            p.edit().putBoolean("thermal_set", true).apply()
+            log("Thermal throttling overridden")
+        }
+        if ("wifi" in f) {
+            sh("settings put global wifi_scan_throttle_enabled 0")
+            log("WiFi scan throttle off")
+        }
+        if ("saver" in f) {
+            sh("cmd power set-adaptive-power-saver-enabled false")
+            log("Adaptive power saver off")
+        }
         if ("batt" in f) {
             sh("dumpsys deviceidle whitelist +$pkg")
             sh("am set-standby-bucket $pkg active")
@@ -135,6 +188,15 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         sh("cmd game reset $pkg")
         sh("cmd game mode standard $pkg")
         sh("cmd power set-fixed-performance-mode-enabled false")
+        if (p.getBoolean("wm_set", false)) {
+            sh("wm size reset")
+            p.edit().putBoolean("wm_set", false).apply()
+            log("Display scaling reset")
+        }
+        if (p.getBoolean("thermal_set", false)) {
+            sh("cmd thermalservice reset")
+            p.edit().putBoolean("thermal_set", false).apply()
+        }
         if (p.getBoolean("snapped", false)) {
             for ((ns, k) in snapKeys) {
                 var v = p.getString("s_${ns}_$k", "null") ?: "null"
