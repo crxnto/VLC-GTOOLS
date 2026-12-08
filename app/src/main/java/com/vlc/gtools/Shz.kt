@@ -44,8 +44,23 @@ object Adb {
         main.post { state = next }
     }
 
-    fun requestPermission() {
-        try { Shizuku.requestPermission(100) } catch (t: Throwable) { say("Permission: ${t.message}") }
+    fun toast(ctx: Context, msg: String) {
+        main.post { android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show() }
+    }
+
+    fun requestPermission(ctx: Context) {
+        try {
+            if (!Shizuku.pingBinder()) { toast(ctx, "Shizuku is not running"); return }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) { refresh(ctx); return }
+            if (Shizuku.shouldShowRequestPermissionRationale()) {
+                toast(ctx, "Blocked before. In Shizuku open Authorized apps and allow VLC GTOOLS.")
+                openShizuku(ctx)
+            } else {
+                Shizuku.requestPermission(100)
+            }
+        } catch (t: Throwable) {
+            toast(ctx, "Permission error: ${t.message}")
+        }
     }
 
     /** Run one shell command as the Shizuku user (shell/root). Blocking. */

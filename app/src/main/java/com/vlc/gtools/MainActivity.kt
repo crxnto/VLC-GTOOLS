@@ -56,7 +56,10 @@ val Mono = FontFamily.Monospace
 class MainActivity : ComponentActivity() {
     private val binderOk = Shizuku.OnBinderReceivedListener { Adb.refresh(this) }
     private val binderDead = Shizuku.OnBinderDeadListener { Adb.refresh(this) }
-    private val permResult = Shizuku.OnRequestPermissionResultListener { _, _ -> Adb.refresh(this) }
+    private val permResult = Shizuku.OnRequestPermissionResultListener { _, r ->
+        Adb.toast(this, if (r == android.content.pm.PackageManager.PERMISSION_GRANTED) "Access granted" else "Access denied")
+        Adb.refresh(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -183,7 +186,7 @@ fun ShizukuDialog() {
             title = "ALLOW VLC GTOOLS"
             body = "Shizuku is running. Give VLC GTOOLS permission to use it."
             action = "GRANT ACCESS"
-            onAction = { Adb.requestPermission() }
+            onAction = { Adb.requestPermission(ctx) }
         }
     }
     androidx.compose.material3.AlertDialog(
@@ -200,6 +203,7 @@ fun ShizukuDialog() {
 fun Root(vm: VM) {
     var tab by remember { mutableStateOf(0) }
     ShizukuDialog()
+    LaunchedEffect(vm.connected) { if (vm.connected) vm.refresh() }
     Row(
         Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().padding(10.dp)
     ) {
@@ -263,7 +267,16 @@ fun Tuning(vm: VM) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f).forEach { Chip("$it", vm.ds == it) { vm.chooseDs(it) } }
             }
-            T("Current: ${vm.fps} FPS, scale ${vm.ds}", 12, Txt)
+            T("Game renderer (changes graphics driver for this game)", 12, Accent, true)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("default" to "DEFAULT", "gl" to "OPENGL", "angle" to "ANGLE/VULKAN").forEach { (k, n) ->
+                    Chip(n, vm.render == k) { vm.chooseRender(k) }
+                }
+            }
+            T("If the game crashes or glitches, pick DEFAULT and press RESTORE.", 11, Txt)
+            Btn("DETECT PHONE GPU SUPPORT", vm.connected && !vm.busy) { vm.detectGpu() }
+            vm.gpu.forEach { T(it, 11, Txt) }
+            T("Current: ${vm.fps} FPS, scale ${vm.ds}, renderer ${vm.render}", 12, Txt)
         }
     }
 }
@@ -321,7 +334,7 @@ fun SettingsTab(vm: VM) {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Btn("OPEN SHIZUKU", Adb.state != SState.NOT_INSTALLED) { openShizuku(ctx) }
-                Btn("GRANT ACCESS", Adb.state == SState.NO_PERMISSION) { Adb.requestPermission() }
+                Btn("GRANT ACCESS", Adb.state == SState.NO_PERMISSION) { Adb.requestPermission(ctx) }
                 Btn("RECHECK", true) { Adb.refresh(ctx) }
             }
             Btn("DOWNLOAD SHIZUKU (GitHub)", true) { openUrl(ctx, "https://github.com/RikkaApps/Shizuku/releases") }

@@ -25,6 +25,8 @@ class VM(private val app: Application) : AndroidViewModel(app) {
         for ((k, _, _) in FEATURES) put(k, prefs.getBoolean("f_$k", true))
     }
 
+    var render by mutableStateOf(prefs.getString("render", "default") ?: "default")
+    val gpu = androidx.compose.runtime.mutableStateListOf<String>()
     var restoreFirst by mutableStateOf(prefs.getBoolean("restore_first", false))
 
     var temp by mutableStateOf("--")
@@ -35,6 +37,11 @@ class VM(private val app: Application) : AndroidViewModel(app) {
     fun choosePkg(v: String) { pkg = v; prefs.edit().putString("pkg", v).apply() }
     fun chooseFps(v: Int) { fps = v; prefs.edit().putInt("fps", v).apply() }
     fun chooseDs(v: Float) { ds = v; prefs.edit().putFloat("ds", v).apply() }
+    fun chooseRender(v: String) { render = v; prefs.edit().putString("render", v).apply() }
+    fun detectGpu() = run {
+        val l = engine.gpuInfo()
+        viewModelScope.launch(Dispatchers.Main) { gpu.clear(); gpu.addAll(l) }
+    }
     fun toggle(k: String) {
         val n = !(feats[k] ?: false)
         feats[k] = n
@@ -57,7 +64,7 @@ class VM(private val app: Application) : AndroidViewModel(app) {
 
     fun boost() = run {
         if (restoreFirst) engine.restore(pkg)
-        engine.boost(pkg, fps, ds, feats.filterValues { it }.keys)
+        engine.boost(pkg, fps, ds, render, feats.filterValues { it }.keys)
         refresh0()
     }
     fun restore() = run { engine.restore(pkg); refresh0() }

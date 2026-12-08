@@ -27,7 +27,9 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         "global" to "transition_animation_scale",
         "global" to "animator_duration_scale",
         "global" to "heads_up_notifications_enabled",
-        "global" to "adaptive_battery_management_enabled"
+        "global" to "adaptive_battery_management_enabled",
+        "global" to "angle_gl_driver_selection_pkgs",
+        "global" to "angle_gl_driver_selection_values"
     )
 
     private fun sh(c: String) = Adb.sh(c)
@@ -53,7 +55,7 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         log("Snapshot saved")
     }
 
-    fun boost(pkg: String, fps: Int, ds: Float, f: Set<String>) {
+    fun boost(pkg: String, fps: Int, ds: Float, render: String, f: Set<String>) {
         snapshot()
         if ("clean" in f) {
             sh("pm trim-caches 2000M"); sh("am kill-all"); log("Cache + RAM cleaned")
@@ -74,6 +76,10 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         sh("settings put system min_refresh_rate ${if (fps >= 60) 60 else fps}.0")
         log("Refresh rate -> $fps")
 
+        when (render) {
+            "gl" -> { setRenderer(pkg, "native"); log("Renderer: OpenGL (native driver)") }
+            "angle" -> { setRenderer(pkg, "angle"); log("Renderer: ANGLE (OpenGL on Vulkan)") }
+        }
         if ("perf" in f) { sh("cmd power set-fixed-performance-mode-enabled true"); log("Fixed performance on") }
         if ("batt" in f) {
             sh("dumpsys deviceidle whitelist +$pkg")
@@ -94,6 +100,26 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         }
         if ("notice" in f) { sh("settings put global heads_up_notifications_enabled 0"); log("Heads-up hidden") }
         launch(pkg)
+    }
+
+    private fun setRenderer(pkg: String, value: String) {
+        sh("settings put global angle_gl_driver_selection_pkgs $pkg")
+        sh("settings put global angle_gl_driver_selection_values $value")
+    }
+
+    /** Lines describing what graphics APIs this phone offers. */
+    fun gpuInfo(): List<String> {
+        val out = ArrayList<String>()
+        val gl = sh("getprop ro.opengles.version").trim().toIntOrNull()
+        out.add("OpenGL ES: " + (gl?.let { "${it shr 16}.${it and 0xffff}" } ?: "unknown"))
+        val vk = sh("pm list features | grep -E 'vulkan.(version|level)'").lines()
+            .filter { it.contains("version") }.joinToString { it.substringAfter("name:").trim() }
+        out.add("Vulkan: " + vk.ifBlank { "not reported" })
+        val angle = sh("pm list packages com.android.angle").isNotBlank()
+        out.add("ANGLE driver: " + if (angle) "available" else "not installed (may still work)")
+        val gpu = sh("getprop ro.hardware.egl").ifBlank { sh("getprop ro.board.platform") }
+        out.add("GPU/board: " + gpu.ifBlank { "unknown" })
+        return out
     }
 
     fun launch(pkg: String) {

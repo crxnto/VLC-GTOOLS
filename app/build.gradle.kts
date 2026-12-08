@@ -14,6 +14,14 @@ android {
         versionCode = 1
         versionName = "0.3-beta1"
     }
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
         debug { isMinifyEnabled = false }
         release { isMinifyEnabled = false }
