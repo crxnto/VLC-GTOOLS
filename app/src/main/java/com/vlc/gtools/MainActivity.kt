@@ -53,11 +53,13 @@ val Line = Color(0x2E00E5FF)
 val Ink = Color(0xFF00E5FF)
 val Txt = Color(0xFFE6F1FF)
 val Muted = Color(0xFF7C8AA5)
-val Accent = Color(0xFF7C4DFF)
 val Mono = FontFamily.Monospace
 
 private val NeonGrad = Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF7C4DFF)))
 private val CardGrad = Brush.verticalGradient(listOf(Card1, Card2))
+private val Pill = RoundedCornerShape(999.dp)
+private val Card = RoundedCornerShape(18.dp)
+private val BtnShape = RoundedCornerShape(14.dp)
 
 class MainActivity : ComponentActivity() {
     private val binderOk = Shizuku.OnBinderReceivedListener { Adb.refresh(this) }
@@ -95,15 +97,15 @@ class MainActivity : ComponentActivity() {
 fun Panel(modifier: Modifier = Modifier, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, Line, RoundedCornerShape(18.dp))
+            .clip(Card)
+            .border(1.dp, Line, Card)
             .background(CardGrad)
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (title != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.width(3.dp).height(14.dp).background(NeonGrad, RoundedCornerShape(2.dp)))
+                    Box(Modifier.width(3.dp).height(14.dp).background(Ink, RoundedCornerShape(2.dp)))
                     T(title.uppercase(), 12, Ink, bold = true)
                 }
             }
@@ -121,13 +123,9 @@ fun T(s: String, size: Int = 12, color: Color = Txt, bold: Boolean = false) {
 fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
-            .clip(RoundedCornerShape(999.dp))
-            .border(
-                1.dp,
-                if (on) Color.Transparent else Line,
-                RoundedCornerShape(999.dp)
-            )
-            .background(if (on) NeonGrad else Card2)
+            .clip(Pill)
+            .border(1.dp, if (on) Ink else Line, Pill)
+            .background(if (on) NeonGrad else Card2, Pill)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
@@ -138,9 +136,9 @@ fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () 
 fun Btn(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (enabled) NeonGrad else Brush.horizontalGradient(listOf(Card2, Card2)))
-            .border(1.dp, if (enabled) Color.Transparent else Line, RoundedCornerShape(14.dp))
+            .clip(BtnShape)
+            .border(1.dp, if (enabled) Ink else Line, BtnShape)
+            .background(if (enabled) NeonGrad else Card2, BtnShape)
             .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
@@ -153,7 +151,7 @@ fun Field(value: String, hint: String, onChange: (String) -> Unit, modifier: Mod
         modifier
             .clip(RoundedCornerShape(12.dp))
             .border(1.dp, Line, RoundedCornerShape(12.dp))
-            .background(Card2)
+            .background(Card2, RoundedCornerShape(12.dp))
             .padding(10.dp)
     ) {
         if (value.isEmpty()) T(hint, 12, Muted)
@@ -238,7 +236,7 @@ fun Root(vm: VM) {
                 Chip(n, tab == i, Modifier.fillMaxWidth()) { tab = i }
             }
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.width(28.dp).height(2.dp).background(NeonGrad))
+            Box(Modifier.width(28.dp).height(2.dp).background(Ink, RoundedCornerShape(1.dp)))
             T(if (vm.connected) "SHIZUKU: ON" else "SHIZUKU: OFF", 11, if (vm.connected) Ink else Color(0xFFFF5C7A), true)
             T("BETA 1", 11, Muted)
         }
