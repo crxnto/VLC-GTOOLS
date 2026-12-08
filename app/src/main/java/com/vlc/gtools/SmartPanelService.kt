@@ -1,14 +1,15 @@
 package com.vlc.gtools
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,12 +30,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -74,22 +83,17 @@ class SmartPanelService : LifecycleService() {
 
     private fun prefs() = getSharedPreferences("gtools", 0)
 
-    @SuppressLint("ClickableViewAccessibility")
     override fun onCreate() {
         super.onCreate()
         running = true
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
-        root = ComposeView(this).apply {
-            setViewFactory { PanelOverlay() }
-            setContentSafe()
-        }
+        root = createOverlayView()
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -100,8 +104,42 @@ class SmartPanelService : LifecycleService() {
         main.postDelayed(ticker, 1000)
     }
 
-    private fun ComposeView.setContentSafe() {
-        setContent { PanelOverlay() }
+    /** Compose content needs lifecycle/savedstate owners even outside an Activity window. */
+    private fun createOverlayView(): ComposeView {
+        val owner = object : LifecycleOwner {
+            private val reg = LifecycleRegistry(this)
+            override fun getLifecycle(): Lifecycle = reg
+        }
+        val holder = FrameLayout(this)
+        holder.addView(
+            ComposeView(this).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
+                setContent { PanelOverlay() }
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+            },
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
+        holder.setViewTreeLifecycleOwner(owner)
+        holder.setViewTreeSavedStateRegistryOwner(owner)
+        owner.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        holder.tag = holder // keep strong ref
+        @Suppress("UNCHECKED_CAST")
+        val real = holder.getChildAt(0) as ComposeView
+        // Compose resolves state through the view tree; point owners directly on it too
+        real.setViewTreeLifecycleOwner(owner)
+        real.setViewTreeSavedStateRegistryOwner(owner)
+        // Return the holder as the window view but expose ComposeView for drag/content
+        holder.setTag(R.id.overlay_host, real)
+        return OverlayHost(holder, real, owner)
+    }
+
+    private class OverlayHost(
+        val container: FrameLayout, val compose: ComposeView, val owner: LifecycleOwner
+    ) : androidx.compose.ui.platform.AbstractComposeView(container.context) {
+        override var shouldCreateCompositionOnAttachedToWindow: Boolean = false
+        @Composable override fun Content() { /* content lives in child compose view */ }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -128,7 +166,6 @@ class SmartPanelService : LifecycleService() {
 
     private fun toggle() {
         mode = if (mode == COLLAPSED) EXPANDED else COLLAPSED
-        root?.setContentSafe()
     }
 
     private fun runSh(cmd: String, log: String? = null) {
