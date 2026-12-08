@@ -1,8 +1,11 @@
 package com.vlc.gtools
 
 import android.annotation.SuppressLint
+import android.app.Service
+import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,18 +38,19 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.LifecycleService
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** Floating Smart Panel shown over other apps (games) with SYSTEM_ALERT_WINDOW. */
-class SmartPanelService : LifecycleService() {
+class SmartPanelService : Service() {
 
     companion object {
         var running by mutableStateOf(false)
@@ -63,6 +68,7 @@ class SmartPanelService : LifecycleService() {
         fun destroy() { reg.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var wm: WindowManager
     private var root: ComposeView? = null
     private var owner: OverlayOwner? = null
@@ -75,7 +81,7 @@ class SmartPanelService : LifecycleService() {
     private val ticker = object : Runnable {
         override fun run() {
             val pkg = prefs().getString("pkg", GAME_PKGS[0].first) ?: GAME_PKGS[0].first
-            lifecycleScope.launch(Dispatchers.IO) {
+            scope.launch {
                 try {
                     val s = Engine(prefs()) { }.stats(pkg)
                     main.post {
@@ -90,6 +96,8 @@ class SmartPanelService : LifecycleService() {
     }
 
     private fun prefs() = getSharedPreferences("gtools", 0)
+
+    override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -144,7 +152,7 @@ class SmartPanelService : LifecycleService() {
     }
 
     private fun runSh(cmd: String, log: String? = null) {
-        lifecycleScope.launch(Dispatchers.IO) {
+        scope.launch {
             try { Adb.sh(cmd); if (log != null) Adb.say(log) } catch (_: Throwable) {}
         }
     }
@@ -170,6 +178,7 @@ class SmartPanelService : LifecycleService() {
         root = null
         owner?.destroy()
         owner = null
+        scope.cancel()
         super.onDestroy()
     }
 
@@ -189,7 +198,6 @@ class SmartPanelService : LifecycleService() {
         } else {
             Column(
                 Modifier
-                    .fillMaxWidth()
                     .padding(4.dp)
                     .clip(RoundedCornerShape(18.dp))
                     .background(Color(0xF010141D))
@@ -208,16 +216,16 @@ class SmartPanelService : LifecycleService() {
                     MiniStat("RAM", statRam, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniBtn("BOOST", Accent) { boost() }
-                    MiniBtn("PLAY", Color(0xFF39D98A)) { launchGame() }
-                    MiniBtn("RAM", Color(0xFF9AA6BF)) { runSh("pm trim-caches 2000M; am kill-all", "RAM cleaned") }
+                    MiniBtn("BOOST", Accent, Modifier.weight(1f)) { boost() }
+                    MiniBtn("PLAY", Color(0xFF39D98A), Modifier.weight(1f)) { launchGame() }
+                    MiniBtn("RAM", Color(0xFF9AA6BF), Modifier.weight(1f)) { runSh("pm trim-caches 2000M; am kill-all", "RAM cleaned") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniBtn("DND", Color(0xFF9AA6BF)) { runSh("cmd notification set_dnd on", "DND on") }
-                    MiniBtn("ANIM OFF", Color(0xFF9AA6BF)) {
+                    MiniBtn("DND", Color(0xFF9AA6BF), Modifier.weight(1f)) { runSh("cmd notification set_dnd on", "DND on") }
+                    MiniBtn("ANIM OFF", Color(0xFF9AA6BF), Modifier.weight(1f)) {
                         runSh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0", "Animations off")
                     }
-                    MiniBtn("CLOSE", Color(0xFFFF6B6B)) { stopSelf() }
+                    MiniBtn("CLOSE", Color(0xFFFF6B6B), Modifier.weight(1f)) { stopSelf() }
                 }
             }
         }
@@ -240,10 +248,9 @@ class SmartPanelService : LifecycleService() {
     }
 
     @Composable
-    private fun MiniBtn(label: String, color: Color, onClick: () -> Unit) {
+    private fun MiniBtn(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
         Box(
-            Modifier
-                .weight(1f)
+            modifier
                 .clip(RoundedCornerShape(10.dp))
                 .background(color.copy(alpha = 0.15f))
                 .border(1.dp, color, RoundedCornerShape(10.dp))
