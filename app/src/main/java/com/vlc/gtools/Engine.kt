@@ -1,0 +1,169 @@
+package com.vlc.gtools
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import java.util.Locale
+
+val GAME_PKGS = listOf(
+    "com.garena.game.codm" to "CODM Garena",
+    "com.activision.callofduty.shooter" to "CODM Global",
+    "com.tencent.tmgp.cod" to "CODM Tencent"
+)
+
+val FEATURES = listOf(
+    Triple("clean", "Clean cache + RAM", "trim caches, kill background apps"),
+    Triple("perf", "Fixed performance mode", "cmd power fixed-performance"),
+    Triple("batt", "Unrestrict battery", "no standby limits for the game"),
+    Triple("anim", "Animations off", "window/transition/animator = 0"),
+    Triple("dnd", "Do Not Disturb", "silence popups while playing"),
+    Triple("notice", "Hide heads-up", "no banner notifications")
+)
+
+/** One-shot ADB shell over the built-in client. */
+object Adb {
+    @Volatile var mgr: AbsAdbConnectionManager? = null
+    @Volatile var connected = false
+
+    fun m(ctx: Context): AbsAdbConnectionManager {
+        return mgr ?: AdbConnectionManager.getInstance(ctx).also { mgr = it }
+    }
+
+    fun sh(cmd: String): String {
+        val s = mgr!!.openStream("shell:$cmd")
+        try {
+            return s.openInputStream().readBytes().toString(Charsets.UTF_8).trim()
+        } finally {
+            try { s.close() } catch (_: Throwable) {}
+        }
+    }
+}
+
+class Engine(private val p: SharedPreferences, private val log: (String) -> Unit) {
+
+    private val snapKeys = listOf(
+        "system" to "peak_refresh_rate",
+        "system" to "min_refresh_rate",
+        "global" to "window_animation_scale",
+        "global" to "transition_animation_scale",
+        "global" to "animator_duration_scale",
+        "global" to "heads_up_notifications_enabled",
+        "global" to "adaptive_battery_management_enabled"
+    )
+
+    private fun sh(c: String) = Adb.sh(c)
+    private fun bad(o: String): Boolean {
+        val l = o.lowercase(Locale.US)
+        return l.contains("exception") || l.contains("unknown") || l.contains("error") ||
+            l.contains("usage") || l.contains("invalid") || l.contains("not found")
+    }
+
+    private fun isScale(k: String) = k.endsWith("_scale") || k == "animator_duration_scale"
+
+    private fun snapshot() {
+        if (p.getBoolean("snapped", false)) return
+        val e = p.edit()
+        for ((ns, k) in snapKeys) {
+            var v = sh("settings get $ns $k")
+            if (isScale(k)) {
+                if (v == "null" || v.toFloatOrNull() == 0f || v.isBlank()) v = "1.0"
+            }
+            e.putString("s_${ns}_$k", v.ifBlank { "null" })
+        }
+        e.putBoolean("snapped", true).apply()
+        log("Snapshot saved")
+    }
+
+    fun boost(pkg: String, fps: Int, ds: Float, f: Set<String>) {
+        snapshot()
+        if ("clean" in f) {
+            sh("pm trim-caches 2000M"); sh("am kill-all"); log("Cache + RAM cleaned")
+        }
+        sh("am force-stop $pkg")
+        sh("cmd game reset $pkg")
+        val d = String.format(Locale.US, "%.2f", ds)
+        var o = sh("cmd game set --mode performance --downscale $d --fps $fps $pkg")
+        if (bad(o)) o = sh("cmd game set --mode performance --fps $fps $pkg")
+        if (bad(o)) o = sh("cmd game set --mode performance $pkg")
+        if (bad(o)) {
+            o = sh("cmd game mode performance $pkg")
+            if (bad(o)) o = sh("cmd game mode 2 $pkg")
+        }
+        log(if (bad(o)) "Game mode: failed (${o.take(60)})" else "Game mode: performance, ${fps}fps, scale $d")
+
+        sh("settings put system peak_refresh_rate $fps.0")
+        sh("settings put system min_refresh_rate ${if (fps >= 60) 60 else fps}.0")
+        log("Refresh rate -> $fps")
+
+        if ("perf" in f) { sh("cmd power set-fixed-performance-mode-enabled true"); log("Fixed performance on") }
+        if ("batt" in f) {
+            sh("dumpsys deviceidle whitelist +$pkg")
+            sh("am set-standby-bucket $pkg active")
+            sh("settings put global adaptive_battery_management_enabled 0")
+            log("Battery unrestricted")
+        }
+        if ("anim" in f) {
+            for (k in listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale"))
+                sh("settings put global $k 0")
+            log("Animations off")
+        }
+        if ("dnd" in f) {
+            if (sh("settings get global zen_mode").trim() == "0") {
+                sh("cmd notification set_dnd on"); p.edit().putBoolean("dnd_set", true).apply()
+                log("DND on")
+            }
+        }
+        if ("notice" in f) { sh("settings put global heads_up_notifications_enabled 0"); log("Heads-up hidden") }
+        launch(pkg)
+    }
+
+    fun launch(pkg: String) {
+        val r = sh("cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER $pkg")
+        val comp = r.lines().lastOrNull { it.contains("/") }?.trim()
+        var o = ""
+        if (!comp.isNullOrBlank()) o = sh("am start -n $comp")
+        if (comp.isNullOrBlank() || bad(o)) sh("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+        log("Launched $pkg")
+    }
+
+    fun restore(pkg: String) {
+        sh("cmd game reset $pkg")
+        sh("cmd game mode standard $pkg")
+        sh("cmd power set-fixed-performance-mode-enabled false")
+        if (p.getBoolean("snapped", false)) {
+            for ((ns, k) in snapKeys) {
+                var v = p.getString("s_${ns}_$k", "null") ?: "null"
+                if (isScale(k)) {
+                    if (v == "null" || v.toFloatOrNull() == 0f) v = "1.0"
+                }
+                if (v == "null") sh("settings delete $ns $k") else sh("settings put $ns $k $v")
+            }
+            val e = p.edit()
+            for ((ns, k) in snapKeys) e.remove("s_${ns}_$k")
+            e.putBoolean("snapped", false).apply()
+        } else {
+            fixAnimations()
+        }
+        if (p.getBoolean("dnd_set", false)) {
+            sh("cmd notification set_dnd off"); p.edit().putBoolean("dnd_set", false).apply()
+        }
+        log("Everything restored")
+    }
+
+    fun fixAnimations() {
+        for (k in listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale"))
+            sh("settings put global $k 1.0")
+        log("Animations set to 1.0")
+    }
+
+    data class Stats(val temp: Double?, val level: Int?, val ramMb: Int?, val running: Boolean)
+
+    fun stats(pkg: String): Stats {
+        val b = sh("dumpsys battery").lines().map { it.trim() }
+        val t = b.firstOrNull { it.startsWith("temperature:") }?.substringAfter(":")?.trim()?.toIntOrNull()?.let { it / 10.0 }
+        val l = b.firstOrNull { it.startsWith("level:") }?.substringAfter(":")?.trim()?.toIntOrNull()
+        val r = sh("grep MemAvailable /proc/meminfo").filter { it.isDigit() }.toLongOrNull()?.let { (it / 1024).toInt() }
+        val run = sh("pidof $pkg").isNotBlank()
+        return Stats(t, l, r, run)
+    }
+}
