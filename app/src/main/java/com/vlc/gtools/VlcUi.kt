@@ -124,6 +124,18 @@ fun Pill(label: String, color: Color, onClick: () -> Unit) {
 }
 
 @Composable
+fun Field(value: String, hint: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Panel2).border(1.dp, Line, RoundedCornerShape(12.dp)).padding(12.dp)) {
+        if (value.isEmpty()) T(hint, 12, Muted)
+        BasicTextField(
+            value = value, onValueChange = onChange, singleLine = true,
+            textStyle = TextStyle(color = Txt, fontSize = 14.sp, fontFamily = Mono),
+            cursorBrush = SolidColor(Accent)
+        )
+    }
+}
+
+@Composable
 fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
     Box(
         modifier
