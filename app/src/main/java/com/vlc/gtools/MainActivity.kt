@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -31,8 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -44,14 +45,21 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import rikka.shizuku.Shizuku
 
-val Bg = Color(0xFFFFEAD7)
-val Wood1 = Color(0xFFA77B5A)
-val Wood2 = Color(0xFF825E41)
-val Ink = Color(0xFF2D241D)
-val Txt = Color(0xFFE4D5C7)
-val Muted = Color(0xFF9C8C7E)
-val Accent = Color(0xFFD4AC8E)
+// Futuristic neon palette
+val Bg = Color(0xFF070B12)
+val Card1 = Color(0xFF101826)
+val Card2 = Color(0xFF0C1220)
+val Line = Color(0x2E00E5FF)
+val Ink = Color(0xFF00E5FF)
+val Txt = Color(0xFFE6F1FF)
+val Muted = Color(0xFF7C8AA5)
 val Mono = FontFamily.Monospace
+
+private val NeonGrad = Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF7C4DFF)))
+private val CardGrad = Brush.verticalGradient(listOf(Card1, Card2))
+private val Pill = RoundedCornerShape(999.dp)
+private val Card = RoundedCornerShape(18.dp)
+private val BtnShape = RoundedCornerShape(14.dp)
 
 class MainActivity : ComponentActivity() {
     private val binderOk = Shizuku.OnBinderReceivedListener { Adb.refresh(this) }
@@ -89,16 +97,18 @@ class MainActivity : ComponentActivity() {
 fun Panel(modifier: Modifier = Modifier, title: String? = null, content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier
-            .padding(end = 6.dp, bottom = 6.dp)
-            .drawBehind {
-                drawRect(Color(0x66000000), topLeft = Offset(6.dp.toPx(), 6.dp.toPx()), size = size)
-            }
-            .border(4.dp, Ink)
-            .background(Brush.verticalGradient(listOf(Wood1, Wood2)))
-            .padding(12.dp)
+            .clip(Card)
+            .border(1.dp, Line, Card)
+            .background(CardGrad)
+            .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (title != null) T(title, 13, Txt, bold = true)
+            if (title != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.width(3.dp).height(14.dp).background(Ink, RoundedCornerShape(2.dp)))
+                    T(title.uppercase(), 12, Ink, bold = true)
+                }
+            }
             content()
         }
     }
@@ -113,34 +123,42 @@ fun T(s: String, size: Int = 12, color: Color = Txt, bold: Boolean = false) {
 fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
-            .border(3.dp, Ink)
-            .background(if (on) Color.White else Ink)
+            .clip(Pill)
+            .border(1.dp, if (on) Ink else Line, Pill)
+            .background(if (on) NeonGrad else Card2, Pill)
             .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
-    ) { T(label, 12, if (on) Ink else Muted, true) }
+    ) { T(label, 12, if (on) Color(0xFF06121F) else Muted, true) }
 }
 
 @Composable
 fun Btn(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier
-            .border(4.dp, Ink)
-            .background(if (enabled) Accent else Muted)
+            .clip(BtnShape)
+            .border(1.dp, if (enabled) Ink else Line, BtnShape)
+            .background(if (enabled) NeonGrad else Card2, BtnShape)
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
-    ) { T(label, 14, Ink, true) }
+    ) { T(label, 14, if (enabled) Color(0xFF06121F) else Muted, true) }
 }
 
 @Composable
 fun Field(value: String, hint: String, onChange: (String) -> Unit, modifier: Modifier = Modifier) {
-    Box(modifier.border(3.dp, Ink).background(Ink).padding(10.dp)) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, Line, RoundedCornerShape(12.dp))
+            .background(Card2, RoundedCornerShape(12.dp))
+            .padding(10.dp)
+    ) {
         if (value.isEmpty()) T(hint, 12, Muted)
         BasicTextField(
             value = value, onValueChange = onChange, singleLine = true,
             textStyle = TextStyle(color = Txt, fontSize = 14.sp, fontFamily = Mono),
-            cursorBrush = SolidColor(Txt)
+            cursorBrush = SolidColor(Ink)
         )
     }
 }
@@ -191,8 +209,8 @@ fun ShizukuDialog() {
     }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { dismissed = true },
-        containerColor = Wood2,
-        title = { T(title, 15, Txt, true) },
+        containerColor = Card1,
+        title = { T(title, 15, Ink, true) },
         text = { T(body, 12, Txt) },
         confirmButton = { Btn(action, true) { onAction() } },
         dismissButton = { Chip("LATER", false) { dismissed = true } }
@@ -205,18 +223,22 @@ fun Root(vm: VM) {
     ShizukuDialog()
     LaunchedEffect(vm.connected) { if (vm.connected) vm.refresh() }
     Row(
-        Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().padding(10.dp)
+        Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().padding(12.dp)
     ) {
         Column(
-            Modifier.width(118.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+            Modifier.width(126.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            T("VLC GTOOLS", 14, Ink, true)
+            T("VLC", 20, Ink, true)
+            T("GTOOLS", 20, Txt, true)
+            Spacer(Modifier.height(4.dp))
             listOf("HOME", "TUNING", "FEATURES", "TOOLS", "SETTINGS").forEachIndexed { i, n ->
                 Chip(n, tab == i, Modifier.fillMaxWidth()) { tab = i }
             }
-            T(if (vm.connected) "SHIZUKU: ON" else "SHIZUKU: OFF", 11, if (vm.connected) Ink else Color(0xFFB03A2E), true)
-            T("BETA 1", 11, Ink)
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.width(28.dp).height(2.dp).background(Ink, RoundedCornerShape(1.dp)))
+            T(if (vm.connected) "SHIZUKU: ON" else "SHIZUKU: OFF", 11, if (vm.connected) Ink else Color(0xFFFF5C7A), true)
+            T("BETA 1", 11, Muted)
         }
         Spacer(Modifier.width(12.dp))
         Box(Modifier.weight(1f).fillMaxHeight()) {
@@ -237,18 +259,18 @@ fun Home(vm: VM) {
         Panel(Modifier.weight(1f).fillMaxHeight(), "GAME") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 GAME_PKGS.forEach { (p, n) -> Chip(n, vm.pkg == p, Modifier.fillMaxWidth()) { vm.choosePkg(p) } }
-                T("Target ${vm.fps} FPS  |  scale ${vm.ds}", 12, Txt)
+                T("Target ${vm.fps} FPS  |  scale ${vm.ds}", 12, Muted)
                 Btn(if (vm.busy) "WORKING..." else "BOOST + LAUNCH", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.boost() }
                 Btn("RESTORE", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.restore() }
-                if (!vm.connected) T("Shizuku not ready. See SETTINGS.", 11, Accent)
+                if (!vm.connected) T("Shizuku not ready. See SETTINGS.", 11, Ink)
             }
         }
         Panel(Modifier.weight(1f).fillMaxHeight(), "MONITOR") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 T("Temp     ${vm.temp}"); T("Battery  ${vm.batt}"); T("RAM      ${vm.ram}"); T("Game on  ${vm.running}")
                 Btn("REFRESH", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.refresh() }
-                T("LOG", 11, Accent, true)
-                vm.logs.takeLast(10).forEach { T(it, 11, Txt) }
+                T("LOG", 11, Ink, true)
+                vm.logs.takeLast(10).forEach { T(it, 11, Muted) }
             }
         }
     }
@@ -259,21 +281,21 @@ fun Home(vm: VM) {
 fun Tuning(vm: VM) {
     Panel(Modifier.fillMaxSize(), "TUNING") {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            T("FPS target (used by BOOST)", 12, Accent, true)
+            T("FPS target (used by BOOST)", 12, Ink, true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30, 45, 60, 90).forEach { Chip("$it", vm.fps == it) { vm.chooseFps(it) } }
             }
-            T("Resolution scale (applies on game restart)", 12, Accent, true)
+            T("Resolution scale (applies on game restart)", 12, Ink, true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f).forEach { Chip("$it", vm.ds == it) { vm.chooseDs(it) } }
             }
-            T("Game renderer (changes graphics driver for this game)", 12, Accent, true)
+            T("Game renderer (changes graphics driver for this game)", 12, Ink, true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("default" to "DEFAULT", "gl" to "OPENGL", "angle" to "ANGLE/VULKAN").forEach { (k, n) ->
                     Chip(n, vm.render == k) { vm.chooseRender(k) }
                 }
             }
-            T("If the game crashes or glitches, pick DEFAULT and press RESTORE.", 11, Txt)
+            T("If the game crashes or glitches, pick DEFAULT and press RESTORE.", 11, Muted)
             Btn("DETECT PHONE GPU SUPPORT", vm.connected && !vm.busy) { vm.detectGpu() }
             vm.gpu.forEach { T(it, 11, Txt) }
             T("Current: ${vm.fps} FPS, scale ${vm.ds}, renderer ${vm.render}", 12, Txt)
@@ -283,12 +305,12 @@ fun Tuning(vm: VM) {
 
 @Composable
 fun Features(vm: VM) {
-    Panel(Modifier.fillMaxSize(), "FEATURES (dark = off, white = on)") {
+    Panel(Modifier.fillMaxSize(), "FEATURES (dim = off, neon = on)") {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FEATURES.forEach { (k, name, desc) ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Chip(name, vm.feats[k] == true, Modifier.width(190.dp)) { vm.toggle(k) }
-                    T(desc, 11, Txt)
+                    T(desc, 11, Muted)
                 }
             }
         }
@@ -312,8 +334,8 @@ fun Tools(vm: VM) {
                 Btn("RESTORE EVERYTHING", ok, Modifier.fillMaxWidth()) { vm.restore() }
                 Btn("FIX ANIMATIONS (1.0)", ok, Modifier.fillMaxWidth()) { vm.fixAnim() }
                 Btn("RESET GAME MODE", ok, Modifier.fillMaxWidth()) { vm.gameReset() }
-                T("LOG", 11, Accent, true)
-                vm.logs.takeLast(6).forEach { T(it, 11, Txt) }
+                T("LOG", 11, Ink, true)
+                vm.logs.takeLast(6).forEach { T(it, 11, Muted) }
             }
         }
     }
@@ -338,12 +360,12 @@ fun SettingsTab(vm: VM) {
                 Btn("RECHECK", true) { Adb.refresh(ctx) }
             }
             Btn("DOWNLOAD SHIZUKU (GitHub)", true) { openUrl(ctx, "https://github.com/RikkaApps/Shizuku/releases") }
-            T("Options (dark = off, white = on)", 12, Accent, true)
+            T("Options (dim = off, neon = on)", 12, Ink, true)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Chip("Restore before boost", vm.restoreFirst, Modifier.width(230.dp)) { vm.toggleRestoreFirst() }
-                T("clean slate on every boost", 11, Txt)
+                T("clean slate on every boost", 11, Muted)
             }
-            T("VLC GTOOLS 0.3 beta 1", 11, Muted)
+            T("VLC GTOOLS 0.4 beta 1", 11, Muted)
         }
     }
 }
