@@ -2,7 +2,14 @@ package com.vlc.gtools
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbPairingRequiredException
 import java.util.Locale
 
 val GAME_PKGS = listOf(
@@ -23,10 +30,48 @@ val FEATURES = listOf(
 /** One-shot ADB shell over the built-in client. */
 object Adb {
     @Volatile var mgr: AbsAdbConnectionManager? = null
-    @Volatile var connected = false
+    var connected by mutableStateOf(false)
+    var needPair by mutableStateOf(false)
+    val logs = mutableStateListOf<String>()
+    private val main = Handler(Looper.getMainLooper())
+
+    fun say(s: String) {
+        main.post {
+            logs.add(s)
+            while (logs.size > 40) logs.removeAt(0)
+        }
+    }
 
     fun m(ctx: Context): AbsAdbConnectionManager {
         return mgr ?: AdbConnectionManager.getInstance(ctx).also { mgr = it }
+    }
+
+    /** Auto-discover the wireless debugging port and connect. Blocking. */
+    fun connect(ctx: Context): Boolean {
+        return try {
+            val ok = m(ctx).autoConnect(ctx, 5000)
+            connected = ok
+            if (ok) needPair = false
+            ok
+        } catch (e: AdbPairingRequiredException) {
+            connected = false
+            needPair = true
+            false
+        }
+    }
+
+    fun disconnect() {
+        try { mgr?.disconnect() } catch (_: Throwable) {}
+        connected = false
+    }
+
+    fun resetKeys(ctx: Context) {
+        disconnect()
+        java.io.File(ctx.filesDir, "cert.pem").delete()
+        java.io.File(ctx.filesDir, "private.key").delete()
+        AdbConnectionManager.reset()
+        mgr = null
+        needPair = true
     }
 
     fun sh(cmd: String): String {

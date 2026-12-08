@@ -60,6 +60,10 @@ public class AdbConnectionManager extends AbsAdbConnectionManager {
         return INSTANCE;
     }
 
+    public static synchronized void reset() {
+        INSTANCE = null;
+    }
+
     private PrivateKey mPrivateKey;
     private Certificate mCertificate;
 

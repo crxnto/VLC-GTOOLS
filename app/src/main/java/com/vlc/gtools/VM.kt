@@ -2,30 +2,22 @@ package com.vlc.gtools
 
 import android.app.Application
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.muntashirakon.adb.AdbPairingRequiredException
-import io.github.muntashirakon.adb.android.AdbMdns
-import io.github.muntashirakon.adb.android.AndroidUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class VM(private val app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("gtools", 0)
-    private val engine = Engine(prefs) { say(it) }
+    private val engine = Engine(prefs) { Adb.say(it) }
 
-    var connected by mutableStateOf(false)
-    var needPair by mutableStateOf(false)
-    var pairPort by mutableStateOf("")
-    var pairCode by mutableStateOf("")
+    val connected: Boolean get() = Adb.connected
+    val needPair: Boolean get() = Adb.needPair
+    val logs get() = Adb.logs
     var busy by mutableStateOf(false)
-    val logs = mutableStateListOf<String>()
 
     var pkg by mutableStateOf(prefs.getString("pkg", GAME_PKGS[0].first) ?: GAME_PKGS[0].first)
     var fps by mutableStateOf(prefs.getInt("fps", 60))
@@ -34,17 +26,14 @@ class VM(private val app: Application) : AndroidViewModel(app) {
         for ((k, _, _) in FEATURES) put(k, prefs.getBoolean("f_$k", true))
     }
 
+    // Settings
+    var autoOnLaunch by mutableStateOf(prefs.getBoolean("auto", true))
+    var restoreFirst by mutableStateOf(prefs.getBoolean("restore_first", false))
+
     var temp by mutableStateOf("--")
     var batt by mutableStateOf("--")
     var ram by mutableStateOf("--")
     var running by mutableStateOf("--")
-
-    fun say(s: String) {
-        viewModelScope.launch(Dispatchers.Main) {
-            logs.add(s)
-            while (logs.size > 40) logs.removeAt(0)
-        }
-    }
 
     fun choosePkg(v: String) { pkg = v; prefs.edit().putString("pkg", v).apply() }
     fun chooseFps(v: Int) { fps = v; prefs.edit().putInt("fps", v).apply() }
@@ -54,77 +43,55 @@ class VM(private val app: Application) : AndroidViewModel(app) {
         feats[k] = n
         prefs.edit().putBoolean("f_$k", n).apply()
     }
+    fun toggleAuto() { autoOnLaunch = !autoOnLaunch; prefs.edit().putBoolean("auto", autoOnLaunch).apply() }
+    fun toggleRestoreFirst() { restoreFirst = !restoreFirst; prefs.edit().putBoolean("restore_first", restoreFirst).apply() }
 
     fun autoConnect() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val m = Adb.m(app)
-                val ok = m.autoConnect(app, 5000)
-                Adb.connected = ok
-                connected = ok
-                if (ok) { needPair = false; say("Connected"); refresh0Safe() } else say("Not connected. Open SETUP.")
-            } catch (e: AdbPairingRequiredException) {
-                needPair = true
-                say("Pairing needed. Open SETUP.")
+                if (Adb.connect(app)) {
+                    Adb.say("Connected")
+                    try { refresh0() } catch (_: Throwable) {}
+                } else {
+                    Adb.say(if (Adb.needPair) "Pairing needed. Open CONNECT." else "Not connected")
+                }
             } catch (t: Throwable) {
-                say("Connect: ${t.message ?: t.javaClass.simpleName}")
+                Adb.say("Connect: ${t.message ?: t.javaClass.simpleName}")
             }
         }
     }
 
-    fun findPairPort() {
-        viewModelScope.launch(Dispatchers.IO) {
-            say("Searching pairing port... (open Pair with code in Wireless debugging)")
-            val latch = CountDownLatch(1)
-            var found = -1
-            val mdns = AdbMdns(app, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { _, port ->
-                found = port
-                latch.countDown()
-            }
-            mdns.start()
-            try { latch.await(60, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
-            mdns.stop()
-            if (found > 0) { pairPort = found.toString(); say("Pairing port $found") } else say("Port not found")
-        }
+    fun disconnect() {
+        viewModelScope.launch(Dispatchers.IO) { Adb.disconnect(); Adb.say("Disconnected") }
     }
 
-    fun pair() {
-        val port = pairPort.trim().toIntOrNull()
-        if (port == null || pairCode.isBlank()) { say("Enter port and code"); return }
+    fun resetKeys() {
         viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val ok = Adb.m(app).pair(AndroidUtils.getHostIpAddress(app), port, pairCode.trim())
-                say(if (ok) "Paired!" else "Pair failed")
-                if (ok) { pairCode = ""; autoConnect() }
-            } catch (t: Throwable) {
-                say("Pair: ${t.message ?: t.javaClass.simpleName}")
-            }
+            Adb.resetKeys(app)
+            Adb.say("Keys reset. Pair again.")
         }
     }
 
     private fun run(block: () -> Unit) {
-        if (!connected) { say("Connect first (SETUP)"); return }
+        if (!connected) { Adb.say("Connect first (CONNECT tab)"); return }
         if (busy) return
         busy = true
         viewModelScope.launch(Dispatchers.IO) {
             try { block() } catch (t: Throwable) {
-                say("Error: ${t.message ?: t.javaClass.simpleName}")
-                if (t.message?.contains("closed", true) == true) connected = false
+                Adb.say("Error: ${t.message ?: t.javaClass.simpleName}")
+                if (t.message?.contains("closed", true) == true) Adb.connected = false
             } finally { busy = false }
         }
     }
 
     fun boost() = run {
+        if (restoreFirst) engine.restore(pkg)
         engine.boost(pkg, fps, ds, feats.filterValues { it }.keys)
         refresh0()
     }
     fun restore() = run { engine.restore(pkg); refresh0() }
     fun fixAnim() = run { engine.fixAnimations() }
     fun refresh() = run { refresh0() }
-
-    private fun refresh0Safe() {
-        try { refresh0() } catch (_: Throwable) {}
-    }
 
     private fun refresh0() {
         val s = engine.stats(pkg)

@@ -55,6 +55,11 @@ val Mono = FontFamily.Monospace
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
         setContent {
             val vm: VM = viewModel()
             Root(vm)
@@ -125,16 +130,18 @@ fun Field(value: String, hint: String, onChange: (String) -> Unit, modifier: Mod
 @Composable
 fun Root(vm: VM) {
     var tab by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { vm.autoConnect() }
+    LaunchedEffect(Unit) { if (vm.autoOnLaunch) vm.autoConnect() }
     Row(
         Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().padding(10.dp)
     ) {
-        Column(Modifier.width(118.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            T("VLC\nGTOOLS", 16, Ink, true)
-            listOf("HOME", "TUNING", "FEATURES", "SETUP").forEachIndexed { i, n ->
+        Column(
+            Modifier.width(118.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            T("VLC GTOOLS", 14, Ink, true)
+            listOf("HOME", "TUNING", "FEATURES", "CONNECT", "SETTINGS").forEachIndexed { i, n ->
                 Chip(n, tab == i, Modifier.fillMaxWidth()) { tab = i }
             }
-            Spacer(Modifier.weight(1f))
             T(if (vm.connected) "ADB: ON" else "ADB: OFF", 11, if (vm.connected) Ink else Color(0xFFB03A2E), true)
             T("BETA 1", 11, Ink)
         }
@@ -144,7 +151,8 @@ fun Root(vm: VM) {
                 0 -> Home(vm)
                 1 -> Tuning(vm)
                 2 -> Features(vm)
-                else -> Setup(vm)
+                3 -> Connect(vm)
+                else -> SettingsTab(vm)
             }
         }
     }
@@ -206,23 +214,73 @@ fun Features(vm: VM) {
 }
 
 @Composable
-fun Setup(vm: VM) {
+fun Connect(vm: VM) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Panel(Modifier.weight(1f).fillMaxHeight(), "BUILT-IN ADB") {
+        Panel(Modifier.weight(1f).fillMaxHeight(), "ADB CONNECTION") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T(if (vm.connected) "Status: CONNECTED" else if (vm.needPair) "Status: PAIRING NEEDED" else "Status: NOT CONNECTED", 12, Txt, true)
+                T(
+                    if (vm.connected) "Status: CONNECTED" else if (vm.needPair) "Status: PAIRING NEEDED" else "Status: NOT CONNECTED",
+                    13, Txt, true
+                )
                 Btn("CONNECT", true, Modifier.fillMaxWidth()) { vm.autoConnect() }
-                T("1. Turn on Wi-Fi\n2. Settings > Developer options > Wireless debugging ON\n3. Tap Pair device with pairing code\n4. Open this app in split-screen or floating window\n5. Tap FIND PORT, type the 6-digit code, tap PAIR", 11, Txt)
+                Btn("DISCONNECT", vm.connected, Modifier.fillMaxWidth()) { vm.disconnect() }
+                T("LOG", 11, Accent, true)
+                vm.logs.takeLast(6).forEach { T(it, 11, Txt) }
             }
         }
-        Panel(Modifier.weight(1f).fillMaxHeight(), "PAIR") {
+        Panel(Modifier.weight(1f).fillMaxHeight(), "PAIR (like Shizuku)") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Btn("FIND PORT", true, Modifier.fillMaxWidth()) { vm.findPairPort() }
-                Field(vm.pairPort, "pairing port", { vm.pairPort = it.filter { c -> c.isDigit() } }, Modifier.fillMaxWidth())
-                Field(vm.pairCode, "6-digit code", { vm.pairCode = it.filter { c -> c.isDigit() }.take(6) }, Modifier.fillMaxWidth())
-                Btn("PAIR", true, Modifier.fillMaxWidth()) { vm.pair() }
-                vm.logs.takeLast(4).forEach { T(it, 11, Accent) }
+                T("1. Join Wi-Fi", 12, Txt)
+                T("2. Open Developer options, turn on Wireless debugging", 12, Txt)
+                Btn("OPEN DEVELOPER OPTIONS", true, Modifier.fillMaxWidth()) {
+                    try {
+                        ctx.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Throwable) {
+                        ctx.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    }
+                }
+                T("3. Tap START PAIRING (a notification appears)", 12, Txt)
+                Btn("START PAIRING", true, Modifier.fillMaxWidth()) { PairingService.start(ctx) }
+                T("4. In Wireless debugging tap Pair device with pairing code", 12, Txt)
+                T("5. Pull down the notification, tap Enter pairing code, type the 6 digits, send", 12, Txt)
             }
+        }
+    }
+}
+
+@Composable
+fun SettingsTab(vm: VM) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Panel(Modifier.fillMaxSize(), "SETTINGS (dark = off, white = on)") {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Chip("Auto-connect on launch", vm.autoOnLaunch, Modifier.width(230.dp)) { vm.toggleAuto() }
+                T("connect to ADB when the app opens", 11, Txt)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Chip("Restore before boost", vm.restoreFirst, Modifier.width(230.dp)) { vm.toggleRestoreFirst() }
+                T("clean slate on every boost", 11, Txt)
+            }
+            T("Maintenance", 12, Accent, true)
+            Btn("RESTORE EVERYTHING", vm.connected && !vm.busy) { vm.restore() }
+            Btn("FIX ANIMATIONS", vm.connected && !vm.busy) { vm.fixAnim() }
+            Btn("RESET PAIRING KEYS", true) { vm.resetKeys() }
+            T("Notifications must be allowed for pairing. App info > Notifications.", 11, Txt)
+            Btn("OPEN APP NOTIFICATION SETTINGS", true) {
+                ctx.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            T("VLC GTOOLS 0.3 beta 1", 11, Muted)
         }
     }
 }
