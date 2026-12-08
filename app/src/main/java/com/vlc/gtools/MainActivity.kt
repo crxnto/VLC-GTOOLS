@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import rikka.shizuku.Shizuku
 
 val Bg = Color(0xFFFFEAD7)
 val Wood1 = Color(0xFFA77B5A)
@@ -53,17 +54,31 @@ val Accent = Color(0xFFD4AC8E)
 val Mono = FontFamily.Monospace
 
 class MainActivity : ComponentActivity() {
+    private val binderOk = Shizuku.OnBinderReceivedListener { Adb.refresh(this) }
+    private val binderDead = Shizuku.OnBinderDeadListener { Adb.refresh(this) }
+    private val permResult = Shizuku.OnRequestPermissionResultListener { _, _ -> Adb.refresh(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
+        Shizuku.addBinderReceivedListenerSticky(binderOk)
+        Shizuku.addBinderDeadListener(binderDead)
+        Shizuku.addRequestPermissionResultListener(permResult)
         setContent {
             val vm: VM = viewModel()
             Root(vm)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Adb.refresh(this)
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeBinderReceivedListener(binderOk)
+        Shizuku.removeBinderDeadListener(binderDead)
+        Shizuku.removeRequestPermissionResultListener(permResult)
+        super.onDestroy()
     }
 }
 
@@ -127,10 +142,64 @@ fun Field(value: String, hint: String, onChange: (String) -> Unit, modifier: Mod
     }
 }
 
+fun openUrl(ctx: android.content.Context, url: String) {
+    try {
+        ctx.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    } catch (_: Throwable) {}
+}
+
+fun openShizuku(ctx: android.content.Context) {
+    val i = ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
+    if (i != null) ctx.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+@Composable
+fun ShizukuDialog() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val st = Adb.state
+    var dismissed by remember(st) { mutableStateOf(false) }
+    if (st == SState.READY || dismissed) return
+    val title: String
+    val body: String
+    val action: String
+    val onAction: () -> Unit
+    when (st) {
+        SState.NOT_INSTALLED -> {
+            title = "SHIZUKU NOT FOUND"
+            body = "VLC GTOOLS needs Shizuku to run its commands. Install Shizuku, start it, then come back."
+            action = "INSTALL SHIZUKU"
+            onAction = { openUrl(ctx, "https://play.google.com/store/apps/details?id=$SHIZUKU_PKG") }
+        }
+        SState.NOT_RUNNING -> {
+            title = "SHIZUKU IS OFF"
+            body = "Open Shizuku and start it (Wireless debugging or root). Then return to this app."
+            action = "OPEN SHIZUKU"
+            onAction = { openShizuku(ctx) }
+        }
+        else -> {
+            title = "ALLOW VLC GTOOLS"
+            body = "Shizuku is running. Give VLC GTOOLS permission to use it."
+            action = "GRANT ACCESS"
+            onAction = { Adb.requestPermission() }
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { dismissed = true },
+        containerColor = Wood2,
+        title = { T(title, 15, Txt, true) },
+        text = { T(body, 12, Txt) },
+        confirmButton = { Btn(action, true) { onAction() } },
+        dismissButton = { Chip("LATER", false) { dismissed = true } }
+    )
+}
+
 @Composable
 fun Root(vm: VM) {
     var tab by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) { if (vm.autoOnLaunch) vm.autoConnect() }
+    ShizukuDialog()
     Row(
         Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().padding(10.dp)
     ) {
@@ -139,10 +208,10 @@ fun Root(vm: VM) {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             T("VLC GTOOLS", 14, Ink, true)
-            listOf("HOME", "TUNING", "FEATURES", "CONNECT", "SETTINGS").forEachIndexed { i, n ->
+            listOf("HOME", "TUNING", "FEATURES", "TOOLS", "SETTINGS").forEachIndexed { i, n ->
                 Chip(n, tab == i, Modifier.fillMaxWidth()) { tab = i }
             }
-            T(if (vm.connected) "ADB: ON" else "ADB: OFF", 11, if (vm.connected) Ink else Color(0xFFB03A2E), true)
+            T(if (vm.connected) "SHIZUKU: ON" else "SHIZUKU: OFF", 11, if (vm.connected) Ink else Color(0xFFB03A2E), true)
             T("BETA 1", 11, Ink)
         }
         Spacer(Modifier.width(12.dp))
@@ -151,7 +220,7 @@ fun Root(vm: VM) {
                 0 -> Home(vm)
                 1 -> Tuning(vm)
                 2 -> Features(vm)
-                3 -> Connect(vm)
+                3 -> Tools(vm)
                 else -> SettingsTab(vm)
             }
         }
@@ -167,7 +236,7 @@ fun Home(vm: VM) {
                 T("Target ${vm.fps} FPS  |  scale ${vm.ds}", 12, Txt)
                 Btn(if (vm.busy) "WORKING..." else "BOOST + LAUNCH", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.boost() }
                 Btn("RESTORE", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.restore() }
-                if (!vm.connected) T("Not connected. Go to SETUP.", 11, Accent)
+                if (!vm.connected) T("Shizuku not ready. See SETTINGS.", 11, Accent)
             }
         }
         Panel(Modifier.weight(1f).fillMaxHeight(), "MONITOR") {
@@ -181,11 +250,12 @@ fun Home(vm: VM) {
     }
 }
 
+
 @Composable
 fun Tuning(vm: VM) {
     Panel(Modifier.fillMaxSize(), "TUNING") {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            T("FPS target", 12, Accent, true)
+            T("FPS target (used by BOOST)", 12, Accent, true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(30, 45, 60, 90).forEach { Chip("$it", vm.fps == it) { vm.chooseFps(it) } }
             }
@@ -193,8 +263,7 @@ fun Tuning(vm: VM) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f).forEach { Chip("$it", vm.ds == it) { vm.chooseDs(it) } }
             }
-            T("Tools", 12, Accent, true)
-            Btn("FIX ANIMATIONS (set 1.0)", vm.connected && !vm.busy) { vm.fixAnim() }
+            T("Current: ${vm.fps} FPS, scale ${vm.ds}", 12, Txt)
         }
     }
 }
@@ -213,43 +282,25 @@ fun Features(vm: VM) {
     }
 }
 
+
 @Composable
-fun Connect(vm: VM) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+fun Tools(vm: VM) {
+    val ok = vm.connected && !vm.busy
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Panel(Modifier.weight(1f).fillMaxHeight(), "ADB CONNECTION") {
+        Panel(Modifier.weight(1f).fillMaxHeight(), "BOOST TOOLS") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T(
-                    if (vm.connected) "Status: CONNECTED" else if (vm.needPair) "Status: PAIRING NEEDED" else "Status: NOT CONNECTED",
-                    13, Txt, true
-                )
-                Btn("CONNECT", true, Modifier.fillMaxWidth()) { vm.autoConnect() }
-                Btn("DISCONNECT", vm.connected, Modifier.fillMaxWidth()) { vm.disconnect() }
-                T("LOG", 11, Accent, true)
-                vm.logs.takeLast(6).forEach { T(it, 11, Txt) }
+                Btn("CLEAN RAM + CACHE", ok, Modifier.fillMaxWidth()) { vm.cleanNow() }
+                Btn("COMPILE GAME (speed)", ok, Modifier.fillMaxWidth()) { vm.compileGame() }
+                Btn("JANKY FRAMES REPORT", ok, Modifier.fillMaxWidth()) { vm.jank() }
             }
         }
-        Panel(Modifier.weight(1f).fillMaxHeight(), "PAIR (like Shizuku)") {
+        Panel(Modifier.weight(1f).fillMaxHeight(), "FIX / RESTORE") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                T("1. Join Wi-Fi", 12, Txt)
-                T("2. Open Developer options, turn on Wireless debugging", 12, Txt)
-                Btn("OPEN DEVELOPER OPTIONS", true, Modifier.fillMaxWidth()) {
-                    try {
-                        ctx.startActivity(
-                            android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    } catch (_: Throwable) {
-                        ctx.startActivity(
-                            android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
-                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    }
-                }
-                T("3. Tap START PAIRING (a notification appears)", 12, Txt)
-                Btn("START PAIRING", true, Modifier.fillMaxWidth()) { PairingService.start(ctx) }
-                T("4. In Wireless debugging tap Pair device with pairing code", 12, Txt)
-                T("5. Pull down the notification, tap Enter pairing code, type the 6 digits, send", 12, Txt)
+                Btn("RESTORE EVERYTHING", ok, Modifier.fillMaxWidth()) { vm.restore() }
+                Btn("FIX ANIMATIONS (1.0)", ok, Modifier.fillMaxWidth()) { vm.fixAnim() }
+                Btn("RESET GAME MODE", ok, Modifier.fillMaxWidth()) { vm.gameReset() }
+                T("LOG", 11, Accent, true)
+                vm.logs.takeLast(6).forEach { T(it, 11, Txt) }
             }
         }
     }
@@ -258,27 +309,26 @@ fun Connect(vm: VM) {
 @Composable
 fun SettingsTab(vm: VM) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Panel(Modifier.fillMaxSize(), "SETTINGS (dark = off, white = on)") {
+    Panel(Modifier.fillMaxSize(), "SETTINGS") {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Chip("Auto-connect on launch", vm.autoOnLaunch, Modifier.width(230.dp)) { vm.toggleAuto() }
-                T("connect to ADB when the app opens", 11, Txt)
+            T(
+                when (Adb.state) {
+                    SState.READY -> "Shizuku: READY"
+                    SState.NO_PERMISSION -> "Shizuku: running, access not granted"
+                    SState.NOT_RUNNING -> "Shizuku: installed, not running"
+                    SState.NOT_INSTALLED -> "Shizuku: not installed"
+                }, 13, Txt, true
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn("OPEN SHIZUKU", Adb.state != SState.NOT_INSTALLED) { openShizuku(ctx) }
+                Btn("GRANT ACCESS", Adb.state == SState.NO_PERMISSION) { Adb.requestPermission() }
+                Btn("RECHECK", true) { Adb.refresh(ctx) }
             }
+            Btn("DOWNLOAD SHIZUKU (GitHub)", true) { openUrl(ctx, "https://github.com/RikkaApps/Shizuku/releases") }
+            T("Options (dark = off, white = on)", 12, Accent, true)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Chip("Restore before boost", vm.restoreFirst, Modifier.width(230.dp)) { vm.toggleRestoreFirst() }
                 T("clean slate on every boost", 11, Txt)
-            }
-            T("Maintenance", 12, Accent, true)
-            Btn("RESTORE EVERYTHING", vm.connected && !vm.busy) { vm.restore() }
-            Btn("FIX ANIMATIONS", vm.connected && !vm.busy) { vm.fixAnim() }
-            Btn("RESET PAIRING KEYS", true) { vm.resetKeys() }
-            T("Notifications must be allowed for pairing. App info > Notifications.", 11, Txt)
-            Btn("OPEN APP NOTIFICATION SETTINGS", true) {
-                ctx.startActivity(
-                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
             }
             T("VLC GTOOLS 0.3 beta 1", 11, Muted)
         }

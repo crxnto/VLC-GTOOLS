@@ -1,15 +1,6 @@
 package com.vlc.gtools
 
-import android.content.Context
 import android.content.SharedPreferences
-import android.os.Handler
-import android.os.Looper
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import io.github.muntashirakon.adb.AbsAdbConnectionManager
-import io.github.muntashirakon.adb.AdbPairingRequiredException
 import java.util.Locale
 
 val GAME_PKGS = listOf(
@@ -26,63 +17,6 @@ val FEATURES = listOf(
     Triple("dnd", "Do Not Disturb", "silence popups while playing"),
     Triple("notice", "Hide heads-up", "no banner notifications")
 )
-
-/** One-shot ADB shell over the built-in client. */
-object Adb {
-    @Volatile var mgr: AbsAdbConnectionManager? = null
-    var connected by mutableStateOf(false)
-    var needPair by mutableStateOf(false)
-    val logs = mutableStateListOf<String>()
-    private val main = Handler(Looper.getMainLooper())
-
-    fun say(s: String) {
-        main.post {
-            logs.add(s)
-            while (logs.size > 40) logs.removeAt(0)
-        }
-    }
-
-    fun m(ctx: Context): AbsAdbConnectionManager {
-        return mgr ?: AdbConnectionManager.getInstance(ctx).also { mgr = it }
-    }
-
-    /** Auto-discover the wireless debugging port and connect. Blocking. */
-    fun connect(ctx: Context): Boolean {
-        return try {
-            val ok = m(ctx).autoConnect(ctx, 5000)
-            connected = ok
-            if (ok) needPair = false
-            ok
-        } catch (e: AdbPairingRequiredException) {
-            connected = false
-            needPair = true
-            false
-        }
-    }
-
-    fun disconnect() {
-        try { mgr?.disconnect() } catch (_: Throwable) {}
-        connected = false
-    }
-
-    fun resetKeys(ctx: Context) {
-        disconnect()
-        java.io.File(ctx.filesDir, "cert.pem").delete()
-        java.io.File(ctx.filesDir, "private.key").delete()
-        AdbConnectionManager.reset()
-        mgr = null
-        needPair = true
-    }
-
-    fun sh(cmd: String): String {
-        val s = mgr!!.openStream("shell:$cmd")
-        try {
-            return s.openInputStream().readBytes().toString(Charsets.UTF_8).trim()
-        } finally {
-            try { s.close() } catch (_: Throwable) {}
-        }
-    }
-}
 
 class Engine(private val p: SharedPreferences, private val log: (String) -> Unit) {
 
@@ -199,6 +133,26 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         for (k in listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale"))
             sh("settings put global $k 1.0")
         log("Animations set to 1.0")
+    }
+
+    fun cleanNow() {
+        sh("pm trim-caches 2000M"); sh("am kill-all"); log("Cache + RAM cleaned")
+    }
+
+    fun compileGame(pkg: String) {
+        log("Compiling game (can take a minute)...")
+        val o = sh("cmd package compile -m speed-profile -f $pkg")
+        log(o.lines().lastOrNull { it.isNotBlank() }?.take(60) ?: "Compile done")
+    }
+
+    fun jank(pkg: String) {
+        val l = sh("dumpsys gfxinfo $pkg").lines()
+            .filter { it.contains("Janky frames") || it.contains("Total frames rendered") }
+        if (l.isEmpty()) log("No frame data. Play the game first.") else l.forEach { log(it.trim()) }
+    }
+
+    fun gameReset(pkg: String) {
+        sh("cmd game reset $pkg"); sh("cmd game mode standard $pkg"); log("Game mode reset")
     }
 
     data class Stats(val temp: Double?, val level: Int?, val ramMb: Int?, val running: Boolean)

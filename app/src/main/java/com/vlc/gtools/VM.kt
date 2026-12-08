@@ -15,7 +15,6 @@ class VM(private val app: Application) : AndroidViewModel(app) {
     private val engine = Engine(prefs) { Adb.say(it) }
 
     val connected: Boolean get() = Adb.connected
-    val needPair: Boolean get() = Adb.needPair
     val logs get() = Adb.logs
     var busy by mutableStateOf(false)
 
@@ -26,8 +25,6 @@ class VM(private val app: Application) : AndroidViewModel(app) {
         for ((k, _, _) in FEATURES) put(k, prefs.getBoolean("f_$k", true))
     }
 
-    // Settings
-    var autoOnLaunch by mutableStateOf(prefs.getBoolean("auto", true))
     var restoreFirst by mutableStateOf(prefs.getBoolean("restore_first", false))
 
     var temp by mutableStateOf("--")
@@ -43,43 +40,17 @@ class VM(private val app: Application) : AndroidViewModel(app) {
         feats[k] = n
         prefs.edit().putBoolean("f_$k", n).apply()
     }
-    fun toggleAuto() { autoOnLaunch = !autoOnLaunch; prefs.edit().putBoolean("auto", autoOnLaunch).apply() }
     fun toggleRestoreFirst() { restoreFirst = !restoreFirst; prefs.edit().putBoolean("restore_first", restoreFirst).apply() }
 
-    fun autoConnect() {
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                if (Adb.connect(app)) {
-                    Adb.say("Connected")
-                    try { refresh0() } catch (_: Throwable) {}
-                } else {
-                    Adb.say(if (Adb.needPair) "Pairing needed. Open CONNECT." else "Not connected")
-                }
-            } catch (t: Throwable) {
-                Adb.say("Connect: ${t.message ?: t.javaClass.simpleName}")
-            }
-        }
-    }
-
-    fun disconnect() {
-        viewModelScope.launch(Dispatchers.IO) { Adb.disconnect(); Adb.say("Disconnected") }
-    }
-
-    fun resetKeys() {
-        viewModelScope.launch(Dispatchers.IO) {
-            Adb.resetKeys(app)
-            Adb.say("Keys reset. Pair again.")
-        }
-    }
-
     private fun run(block: () -> Unit) {
-        if (!connected) { Adb.say("Connect first (CONNECT tab)"); return }
+        if (!connected) { Adb.say("Shizuku not ready (see SETTINGS)"); return }
         if (busy) return
         busy = true
         viewModelScope.launch(Dispatchers.IO) {
             try { block() } catch (t: Throwable) {
-                Adb.say("Error: ${t.message ?: t.javaClass.simpleName}")
-                if (t.message?.contains("closed", true) == true) Adb.connected = false
+                val c = t.cause ?: t
+                Adb.say("Error: ${c.message ?: c.javaClass.simpleName}")
+                Adb.refresh(app)
             } finally { busy = false }
         }
     }
@@ -91,6 +62,10 @@ class VM(private val app: Application) : AndroidViewModel(app) {
     }
     fun restore() = run { engine.restore(pkg); refresh0() }
     fun fixAnim() = run { engine.fixAnimations() }
+    fun cleanNow() = run { engine.cleanNow(); refresh0() }
+    fun compileGame() = run { engine.compileGame(pkg) }
+    fun jank() = run { engine.jank(pkg) }
+    fun gameReset() = run { engine.gameReset(pkg) }
     fun refresh() = run { refresh0() }
 
     private fun refresh0() {
