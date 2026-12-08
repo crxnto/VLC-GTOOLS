@@ -155,7 +155,7 @@ fun Home(vm: VM) {
     Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Panel(Modifier.weight(1f).fillMaxHeight(), "GAME") {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                GAME_PKGS.forEach { (p, n) -> Chip(n, vm.pkg == p, Modifier.fillMaxWidth()) { vm.setPkg(p) } }
+                GAME_PKGS.forEach { (p, n) -> Chip(n, vm.pkg == p, Modifier.fillMaxWidth()) { vm.choosePkg(p) } }
                 T("Target ${vm.fps} FPS  |  scale ${vm.ds}", 12, Txt)
                 Btn(if (vm.busy) "WORKING..." else "BOOST + LAUNCH", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.boost() }
                 Btn("RESTORE", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.restore() }
@@ -179,11 +179,11 @@ fun Tuning(vm: VM) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             T("FPS target", 12, Accent, true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(30, 45, 60, 90).forEach { Chip("$it", vm.fps == it) { vm.setFps(it) } }
+                listOf(30, 45, 60, 90).forEach { Chip("$it", vm.fps == it) { vm.chooseFps(it) } }
             }
             T("Resolution scale (applies on game restart)", 12, Accent, true)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f).forEach { Chip("$it", vm.ds == it) { vm.setDs(it) } }
+                listOf(1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f).forEach { Chip("$it", vm.ds == it) { vm.chooseDs(it) } }
             }
             T("Tools", 12, Accent, true)
             Btn("FIX ANIMATIONS (set 1.0)", vm.connected && !vm.busy) { vm.fixAnim() }

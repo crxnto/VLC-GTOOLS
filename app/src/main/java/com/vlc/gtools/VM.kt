@@ -46,9 +46,9 @@ class VM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setPkg(v: String) { pkg = v; prefs.edit().putString("pkg", v).apply() }
-    fun setFps(v: Int) { fps = v; prefs.edit().putInt("fps", v).apply() }
-    fun setDs(v: Float) { ds = v; prefs.edit().putFloat("ds", v).apply() }
+    fun choosePkg(v: String) { pkg = v; prefs.edit().putString("pkg", v).apply() }
+    fun chooseFps(v: Int) { fps = v; prefs.edit().putInt("fps", v).apply() }
+    fun chooseDs(v: Float) { ds = v; prefs.edit().putFloat("ds", v).apply() }
     fun toggle(k: String) {
         val n = !(feats[k] ?: false)
         feats[k] = n
