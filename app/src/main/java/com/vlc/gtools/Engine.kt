@@ -18,6 +18,8 @@ val FEATURES = listOf(
     Triple("notice", "Hide heads-up", "no banner notifications")
 )
 
+@Volatile private var fpsLayer: String? = null
+
 class Engine(private val p: SharedPreferences, private val log: (String) -> Unit) {
 
     private val snapKeys = listOf(
@@ -200,6 +202,39 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
 
     fun gameReset(pkg: String) {
         sh("cmd game reset $pkg"); sh("cmd game mode standard $pkg"); log("Game mode reset")
+    }
+
+    /** Live game FPS from SurfaceFlinger frame timestamps. Null if no layer found. */
+    fun fps(pkg: String): Int? {
+        var layer = fpsLayer
+        if (layer == null || !layer.contains(pkg)) {
+            val l = sh("dumpsys SurfaceFlinger --list").lines().map { it.trim() }
+                .filter { it.contains(pkg) && !it.startsWith("Background") && !it.contains("Bounds") }
+            layer = l.firstOrNull { it.startsWith("SurfaceView") } ?: l.firstOrNull()
+            fpsLayer = layer
+        }
+        if (layer == null) return null
+        val rows = sh("dumpsys SurfaceFlinger --latency \"$layer\"").lines().drop(1).mapNotNull {
+            val c = it.trim().split(Regex("\\s+")); if (c.size >= 3) c[1].toLongOrNull() else null
+        }.filter { it > 0 && it < Long.MAX_VALUE / 2 }
+        if (rows.size < 3) { fpsLayer = null; return null }
+        val last = rows.last()
+        val w = rows.filter { last - it <= 1_000_000_000L }
+        if (w.size < 2) return 0
+        return Math.round((w.size - 1) * 1e9 / (w.last() - w.first())).toInt()
+    }
+
+    /** Hottest CPU/SoC thermal zone in Celsius, or null. */
+    fun cpuTemp(): Double? {
+        val o = sh("for z in /sys/class/thermal/thermal_zone*; do echo \"\$(cat \$z/type):\$(cat \$z/temp)\"; done")
+        val zs = o.lines().mapNotNull {
+            val i = it.lastIndexOf(':'); if (i < 0) return@mapNotNull null
+            val v = it.substring(i + 1).trim().toDoubleOrNull() ?: return@mapNotNull null
+            val c = if (v > 1000) v / 1000.0 else if (v > 150) v / 10.0 else v
+            if (c in 15.0..120.0) it.substring(0, i).lowercase() to c else null
+        }
+        val cpu = zs.filter { z -> listOf("cpu", "soc", "tsens", "ap", "big", "little", "gpu").any { z.first.contains(it) } }
+        return (cpu.ifEmpty { zs }).maxOfOrNull { it.second }
     }
 
     data class Stats(val temp: Double?, val level: Int?, val ramMb: Int?, val running: Boolean)

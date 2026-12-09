@@ -12,6 +12,7 @@ import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -95,21 +96,33 @@ class SmartPanelService : Service() {
     private var statTemp by mutableStateOf("--")
     private var statRam by mutableStateOf("--")
     private var statBatt by mutableStateOf("--")
+    private var statFps by mutableStateOf("--")
+    private var statCpu by mutableStateOf("--")
+    private var statGame by mutableStateOf("--")
+    private var tempVal by mutableStateOf<Double?>(null)
+    private var pmode by mutableStateOf("balance")
 
     private val ticker = object : Runnable {
         override fun run() {
             val pkg = prefs().getString("pkg", GAME_PKGS[0].first) ?: GAME_PKGS[0].first
             scope.launch {
                 try {
-                    val s = Engine(prefs()) { }.stats(pkg)
+                    val en = Engine(prefs()) { }
+                    val s = en.stats(pkg)
+                    val f = if (s.running) en.fps(pkg) else null
+                    val c = en.cpuTemp()
                     main.post {
+                        tempVal = c ?: s.temp
                         statTemp = s.temp?.let { "$it°C" } ?: "--"
+                        statCpu = c?.let { String.format(java.util.Locale.US, "%.0f°C", it) } ?: "--"
                         statRam = s.ramMb?.let { "$it MB" } ?: "--"
                         statBatt = s.level?.let { "$it%" } ?: "--"
+                        statFps = if (!s.running) "OFF" else f?.toString() ?: "--"
+                        statGame = if (s.running) "ON" else "OFF"
                     }
                 } catch (_: Throwable) {}
             }
-            main.postDelayed(this, 4000)
+            main.postDelayed(this, 2000)
         }
     }
 
@@ -120,6 +133,7 @@ class SmartPanelService : Service() {
     override fun onCreate() {
         super.onCreate()
         running = true
+        pmode = prefs().getString("pmode", "balance") ?: "balance"
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         owner = OverlayOwner().apply { create() }
         root = ComposeView(this).apply {
@@ -155,11 +169,24 @@ class SmartPanelService : Service() {
 
     private fun boost() {
         val pkg = prefs().getString("pkg", GAME_PKGS[0].first) ?: GAME_PKGS[0].first
-        val fps = prefs().getInt("fps_$pkg", 60)
-        val ds = String.format(java.util.Locale.US, "%.2f", prefs().getFloat("ds_$pkg", 0.7f))
+        val fps = prefs().getInt("fps", 60)
+        val ds = String.format(java.util.Locale.US, "%.2f", prefs().getFloat("ds", 0.7f))
         runSh("cmd game set --mode performance --downscale $ds --fps $fps $pkg")
         runSh("settings put system peak_refresh_rate $fps.0")
         runSh("cmd package compile -m speed-profile -f $pkg", "Smart panel boost applied")
+    }
+
+    private fun setMode(m: String) {
+        pmode = m
+        prefs().edit().putString("pmode", m).apply()
+        val pkg = prefs().getString("pkg", GAME_PKGS[0].first) ?: GAME_PKGS[0].first
+        val fps = prefs().getInt("fps", 60)
+        val cmds = when (m) {
+            "saver" -> "cmd game mode battery $pkg; settings put system peak_refresh_rate 60.0; settings put system min_refresh_rate 60.0; cmd power set-fixed-performance-mode-enabled false"
+            "high" -> "cmd game mode performance $pkg; settings put system peak_refresh_rate $fps.0; settings put system min_refresh_rate ${if (fps >= 60) 60 else fps}.0; cmd power set-fixed-performance-mode-enabled true"
+            else -> "cmd game mode standard $pkg; settings put system peak_refresh_rate $fps.0; settings put system min_refresh_rate 60.0; cmd power set-fixed-performance-mode-enabled false"
+        }
+        runSh(cmds, "Panel mode: ${m.uppercase()}")
     }
 
     private fun launchGame() {
@@ -226,9 +253,20 @@ class SmartPanelService : Service() {
                             modifier = Modifier.clip(RoundedCornerShape(50)).clickable { toggle() }.padding(horizontal = 8.dp, vertical = 4.dp))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MiniStat("TEMP", statTemp, Modifier.weight(1f))
+                        MiniStat("FPS", statFps, Modifier.weight(1f), big = true)
+                        MiniStat("BATT TEMP", statTemp, Modifier.weight(1f))
+                        MiniStat("CPU TEMP", statCpu, Modifier.weight(1f))
+                    }
+                    HeatBar(tempVal)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MiniStat("BATT", statBatt, Modifier.weight(1f))
-                        MiniStat("RAM", statRam, Modifier.weight(1f))
+                        MiniStat("RAM FREE", statRam, Modifier.weight(1f))
+                        MiniStat("GAME", statGame, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ModeChip("SAVER", "saver", Good, Modifier.weight(1f))
+                        ModeChip("BALANCE", "balance", Accent, Modifier.weight(1f))
+                        ModeChip("HIGH", "high", Color(0xFFFF6B6B), Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         MiniBtn("BOOST", Accent, Modifier.weight(1f)) { boost() }
@@ -240,7 +278,9 @@ class SmartPanelService : Service() {
                         MiniBtn("NO ANIM", Color.White, Modifier.weight(1f)) {
                             runSh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0", "Animations off")
                         }
-                        MiniBtn("CLOSE", Color(0xFFFF6B6B), Modifier.weight(1f)) { stopSelf() }
+                        MiniBtn("RESTORE", Color(0xFFFFC857), Modifier.weight(1f)) {
+                            scope.launch { try { Engine(prefs()) { Adb.say(it) }.restore(prefs().getString("pkg", GAME_PKGS[0].first) ?: GAME_PKGS[0].first) } catch (_: Throwable) {} }
+                        }
                     }
                 }
             }
@@ -248,7 +288,7 @@ class SmartPanelService : Service() {
     }
 
     @Composable
-    private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+    private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier, big: Boolean = false) {
         val shape = RoundedCornerShape(14.dp)
         Box(
             modifier
@@ -259,9 +299,46 @@ class SmartPanelService : Service() {
         ) {
             Column {
                 Text(label, color = Muted, fontSize = 8.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
-                Text(value, color = Color.White, fontSize = 12.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
+                Text(value, color = if (big) Accent else Color.White, fontSize = if (big) 16.sp else 12.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    @Composable
+    private fun HeatBar(t: Double?) {
+        val v = t ?: 30.0
+        val (col, label) = when {
+            v < 38 -> Good to "COOL"
+            v < 42 -> Color(0xFFFFC857) to "WARM"
+            v < 45 -> Color(0xFFFF8A3D) to "HOT"
+            else -> Color(0xFFFF4D6D) to "OVERHEAT - COOL DOWN"
+        }
+        val frac = ((v - 25.0) / 25.0).coerceIn(0.05, 1.0).toFloat()
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row {
+                Text("HEAT", color = Muted, fontSize = 9.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
+                Box(Modifier.weight(1f))
+                Text(label, color = col, fontSize = 9.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
+            }
+            Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)).background(Color(0x22FFFFFF))) {
+                Box(Modifier.fillMaxWidth(frac).height(7.dp).clip(RoundedCornerShape(50)).background(Brush.horizontalGradient(listOf(Good, col))))
+            }
+        }
+    }
+
+    @Composable
+    private fun ModeChip(label: String, key: String, color: Color, modifier: Modifier = Modifier) {
+        val on = pmode == key
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            modifier
+                .clip(shape)
+                .background(if (on) Brush.verticalGradient(listOf(color.copy(alpha = 0.55f), color.copy(alpha = 0.25f))) else Brush.verticalGradient(listOf(Color(0x1EFFFFFF), Color(0x0AFFFFFF))))
+                .border(if (on) 2.dp else 1.dp, if (on) color else Color(0x44FFFFFF), shape)
+                .clickable { setMode(key) }
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) { Text(label, color = if (on) Color.White else Muted, fontSize = 10.sp, fontFamily = Mono, fontWeight = FontWeight.Bold) }
     }
 
     @Composable
