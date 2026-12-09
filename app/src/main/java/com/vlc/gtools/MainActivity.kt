@@ -296,5 +296,15 @@ fun SettingsTab(vm: VM) {
                 T("VLC TWEAKS 0.4-beta (GameSpace edition)", 11, Muted)
             }
         }
+        Panel(Modifier.fillMaxWidth(), "ABOUT") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                T("Developer: @VLC_TWEAKS", 12, Txt, true)
+                T("Helper: CLD_TWEAKS", 12, Txt)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Btn("TELEGRAM UPDATES", true) { openUrl(ctx, "https://t.me/Gamevirtual0") }
+                    Btn("DEVELOPER", true) { openUrl(ctx, "https://t.me/VLC_TWEAKS") }
+                }
+            }
+        }
     }
 }

@@ -71,6 +71,11 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
             if (bad(o)) o = sh("cmd game mode 2 $pkg")
         }
         log(if (bad(o)) "Game mode: failed (${o.take(60)})" else "Game mode: performance, ${fps}fps, scale $d")
+        val cfg = sh("cmd game list-configs $pkg")
+        if (ds < 1f && (bad(o) || !cfg.contains("scal", true))) {
+            log("Game downscale not confirmed by ROM. Using system resolution.")
+            setSystemScale(ds)
+        }
 
         sh("settings put system peak_refresh_rate $fps.0")
         sh("settings put system min_refresh_rate ${if (fps >= 60) 60 else fps}.0")
@@ -100,6 +105,19 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         }
         if ("notice" in f) { sh("settings put global heads_up_notifications_enabled 0"); log("Heads-up hidden") }
         launch(pkg)
+    }
+
+    /** System-level downscale (wm size/density). Works on every phone; undone by RESTORE. */
+    private fun setSystemScale(ds: Float) {
+        val sz = Regex("(\\d+)x(\\d+)").find(sh("wm size").lines().firstOrNull { it.contains("Physical") } ?: "")
+        val dn = Regex("(\\d+)").find(sh("wm density").lines().firstOrNull { it.contains("Physical") } ?: "")
+        if (sz == null || dn == null) { log("System downscale: cannot read screen size"); return }
+        val w = (sz.groupValues[1].toInt() * ds).toInt() / 2 * 2
+        val h = (sz.groupValues[2].toInt() * ds).toInt() / 2 * 2
+        val d = (dn.groupValues[1].toInt() * ds).toInt()
+        sh("wm size ${w}x$h"); sh("wm density $d")
+        p.edit().putBoolean("wm_set", true).apply()
+        log("System resolution ${w}x$h (density $d)")
     }
 
     private fun setRenderer(pkg: String, value: String) {
@@ -135,6 +153,9 @@ class Engine(private val p: SharedPreferences, private val log: (String) -> Unit
         sh("cmd game reset $pkg")
         sh("cmd game mode standard $pkg")
         sh("cmd power set-fixed-performance-mode-enabled false")
+        if (p.getBoolean("wm_set", false)) {
+            sh("wm size reset"); sh("wm density reset"); p.edit().putBoolean("wm_set", false).apply()
+        }
         if (p.getBoolean("snapped", false)) {
             for ((ns, k) in snapKeys) {
                 var v = p.getString("s_${ns}_$k", "null") ?: "null"
