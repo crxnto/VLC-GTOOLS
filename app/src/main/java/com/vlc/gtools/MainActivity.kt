@@ -15,6 +15,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -95,38 +99,43 @@ fun Root(vm: VM) {
 }
 
 @Composable
+fun Scroll(content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { content() }
+}
+
+@Composable
 fun MainScaffold(vm: VM) {
     var tab by remember { mutableStateOf(0) }
     val tabs = listOf("HOME", "GAMESPACE", "TUNING", "FEATURES", "TOOLS", "SETTINGS")
-    Column(
-        Modifier.fillMaxSize().background(Bg).statusBarsPadding().navigationBarsPadding().padding(14.dp)
+    Row(
+        Modifier.fillMaxSize().glassBackdrop().statusBarsPadding().navigationBarsPadding().padding(12.dp)
     ) {
-        HeaderBar(vm)
-        Spacer(Modifier.height(12.dp))
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            Modifier.width(132.dp).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            tabs.forEachIndexed { i, n -> Chip(n, tab == i) { tab = i } }
+            HeaderBar(vm)
+            Spacer(Modifier.height(4.dp))
+            tabs.forEachIndexed { i, n -> Chip(n, tab == i, Modifier.fillMaxWidth()) { tab = i } }
         }
-        Spacer(Modifier.height(12.dp))
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Spacer(Modifier.width(12.dp))
+        Box(Modifier.weight(1f).fillMaxHeight()) {
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = {
                     val fwd = targetState > initialState
-                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { if (fwd) 80 else -80 } + fadeIn(tween(280))) togetherWith
-                        (slideOutHorizontally(tween(220)) { if (fwd) -80 else 80 } + fadeOut(tween(180)))
+                    (slideInVertically(tween(280, easing = FastOutSlowInEasing)) { if (fwd) 60 else -60 } + fadeIn(tween(280))) togetherWith
+                        (slideOutVertically(tween(220)) { if (fwd) -60 else 60 } + fadeOut(tween(180)))
                 },
                 label = "tab"
             ) { i ->
                 when (i) {
-                    0 -> Home(vm)
+                    0 -> Scroll { Home(vm) }
                     1 -> GameSpace(vm)
-                    2 -> Tuning(vm)
-                    3 -> Features(vm)
-                    4 -> Tools(vm)
-                    else -> SettingsTab(vm)
+                    2 -> Scroll { Tuning(vm) }
+                    3 -> Scroll { Features(vm) }
+                    4 -> Scroll { Tools(vm) }
+                    else -> Scroll { SettingsTab(vm) }
                 }
             }
         }
@@ -136,19 +145,18 @@ fun MainScaffold(vm: VM) {
 @Composable
 fun HeaderBar(vm: VM) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
-                .background(Brush.linearGradient(listOf(Accent, Accent2))),
-            contentAlignment = Alignment.Center
-        ) { Text("VT", color = Color(0xFF0B0E14), fontSize = 15.sp, fontWeight = FontWeight.Black) }
-        Spacer(Modifier.width(10.dp))
-        Column {
-            T("VLC TWEAKS", 16, Txt, true)
-            T(if (vm.connected) "SHIZUKU CONNECTED" else "SHIZUKU OFFLINE", 10, if (vm.connected) Good else Muted)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(R.drawable.ic_fg), null,
+                Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, GlassEdge, RoundedCornerShape(12.dp))
+            )
+            Spacer(Modifier.width(8.dp))
+            T("VLC\nGTOOLS", 13, Txt, true)
         }
-        Spacer(Modifier.weight(1f))
-        Pill(if (SmartPanelService.running) "PANEL: ON" else "PANEL: OFF", if (SmartPanelService.running) Good else Muted) {
+        T(if (vm.connected) "SHIZUKU ON" else "SHIZUKU OFF", 10, if (vm.connected) Good else Muted, true)
+        Pill(if (SmartPanelService.running) "PANEL ON" else "PANEL OFF", if (SmartPanelService.running) Good else Muted) {
             if (Settings.canDrawOverlays(ctx)) {
                 if (SmartPanelService.running) ctx.stopService(Intent(ctx, SmartPanelService::class.java))
                 else ctx.startService(Intent(ctx, SmartPanelService::class.java))
@@ -166,23 +174,28 @@ fun HeaderBar(vm: VM) {
 
 @Composable
 fun Home(vm: VM) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Metric("TEMP", vm.temp, Modifier.weight(1f))
-            Metric("BATTERY", vm.batt, Modifier.weight(1f))
-            Metric("RAM FREE", vm.ram, Modifier.weight(1f))
-            Metric("GAME", vm.running, Modifier.weight(1f))
-        }
-        Panel(Modifier.fillMaxWidth(), "QUICK BOOST", accent = true) {
-            T("Target: ${vm.pkg}", 11, Muted)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Btn(if (vm.busy) "WORKING..." else "BOOST + LAUNCH", vm.connected && !vm.busy, Modifier.weight(1f)) { vm.boost() }
-                Btn("RESTORE", vm.connected && !vm.busy, Modifier.weight(1f)) { vm.restore() }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Panel(Modifier.fillMaxWidth(), "QUICK BOOST", accent = true) {
+                T("Target: ${vm.pkg}", 11, Muted)
+                T("${vm.fps} FPS  |  scale ${vm.ds}", 12, Txt, true)
+                Btn(if (vm.busy) "WORKING..." else "BOOST + LAUNCH", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.boost() }
+                Btn("RESTORE", vm.connected && !vm.busy, Modifier.fillMaxWidth()) { vm.restore() }
+                if (!vm.connected) T("Enable Shizuku in SETTINGS to start tweaking.", 11, Muted)
             }
-            if (!vm.connected) T("Enable Shizuku in SETTINGS to start tweaking.", 11, Muted)
         }
-        Panel(Modifier.fillMaxWidth(), "LOG") {
-            vm.logs.takeLast(8).forEach { T(it, 11, Txt) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("TEMP", vm.temp, Modifier.weight(1f))
+                Metric("BATT", vm.batt, Modifier.weight(1f))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Metric("RAM FREE", vm.ram, Modifier.weight(1f))
+                Metric("GAME", vm.running, Modifier.weight(1f))
+            }
+            Panel(Modifier.fillMaxWidth(), "LOG") {
+                vm.logs.takeLast(6).forEach { T(it, 11, Txt) }
+            }
         }
     }
 }

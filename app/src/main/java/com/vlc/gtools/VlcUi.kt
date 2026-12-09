@@ -9,6 +9,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,26 +51,40 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/* ---------- VLC TWEAKS theme (dark gamer, red glow) ---------- */
+/* ---------- VLC GTOOLS glass theme ---------- */
 
-val Bg = Color(0xFF07090F)
-val PanelC = Color(0xFF10141D)
-val Panel2 = Color(0xFF161B26)
-val Line = Color(0xFF232B3B)
-val Txt = Color(0xFFE8ECF4)
-val Muted = Color(0xFF7C8698)
-val Accent = Color(0xFFFF3B3B)
-val Accent2 = Color(0xFFFF7A5C)
+val Bg = Color(0xFF060A16)
+val PanelC = Color(0x1AFFFFFF)
+val Panel2 = Color(0x14FFFFFF)
+val Line = Color(0x33FFFFFF)
+val Txt = Color(0xFFEAF2FF)
+val Muted = Color(0xFF8A97B5)
+val Accent = Color(0xFF5CE1FF)
+val Accent2 = Color(0xFF9B7BFF)
 val Good = Color(0xFF39D98A)
 val Mono = FontFamily.Monospace
+
+val GlassShape = RoundedCornerShape(20.dp)
+val GlassFill = Brush.verticalGradient(listOf(Color(0x30FFFFFF), Color(0x0FFFFFFF)))
+val GlassEdge = Brush.linearGradient(listOf(Color(0x80FFFFFF), Color(0x10FFFFFF), Color(0x555CE1FF)))
+
+/** Dark backdrop with soft colour glows so the glass panels have something to refract. */
+fun Modifier.glassBackdrop(): Modifier = this
+    .background(Bg)
+    .drawBehind {
+        drawRect(Brush.radialGradient(listOf(Color(0x555CE1FF), Color.Transparent),
+            center = androidx.compose.ui.geometry.Offset(size.width * 0.15f, size.height * 0.1f), radius = size.width * 0.5f))
+        drawRect(Brush.radialGradient(listOf(Color(0x559B7BFF), Color.Transparent),
+            center = androidx.compose.ui.geometry.Offset(size.width * 0.9f, size.height * 0.85f), radius = size.width * 0.55f))
+    }
 
 @Composable
 fun Panel(modifier: Modifier = Modifier, title: String? = null, accent: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Box(
         modifier
-            .clip(RoundedCornerShape(18.dp))
-            .background(Brush.verticalGradient(listOf(PanelC, Panel2)))
-            .border(1.dp, if (accent) Color(0x55FF3B3B) else Line, RoundedCornerShape(18.dp))
+            .clip(GlassShape)
+            .background(GlassFill)
+            .border(1.dp, GlassEdge, GlassShape)
             .padding(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -87,29 +103,44 @@ fun T(s: String, size: Int = 12, color: Color = Txt, bold: Boolean = false) {
 }
 
 @Composable
+private fun pressScale(src: androidx.compose.foundation.interaction.MutableInteractionSource): Float {
+    val pressed by src.collectIsPressedAsState()
+    val s by animateFloatAsState(if (pressed) 0.94f else 1f, tween(120), label = "press")
+    return s
+}
+
+@Composable
 fun Chip(label: String, on: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val sc = pressScale(src)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (on) Color(0x22FF3B3B) else Panel2)
-            .border(1.dp, if (on) Accent else Line, RoundedCornerShape(12.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .graphicsLayer { scaleX = sc; scaleY = sc }
+            .clip(shape)
+            .background(if (on) Brush.horizontalGradient(listOf(Color(0x555CE1FF), Color(0x559B7BFF))) else Brush.verticalGradient(listOf(Color(0x1EFFFFFF), Color(0x0AFFFFFF))))
+            .border(1.dp, if (on) Accent else Line, shape)
+            .clickable(interactionSource = src, indication = null) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
-    ) { T(label, 11, if (on) Accent else Muted, true) }
+    ) { T(label, 11, if (on) Color.White else Muted, true) }
 }
 
 @Composable
 fun Btn(label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val sc = pressScale(src)
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (enabled) Brush.horizontalGradient(listOf(Accent, Accent2)) else Brush.horizontalGradient(listOf(Panel2, Panel2)))
-            .border(1.dp, if (enabled) Color.Transparent else Line, RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled) { onClick() }
+            .graphicsLayer { scaleX = sc; scaleY = sc }
+            .clip(shape)
+            .background(if (enabled) Brush.horizontalGradient(listOf(Accent, Accent2)) else Brush.horizontalGradient(listOf(Color(0x14FFFFFF), Color(0x14FFFFFF))))
+            .border(1.dp, if (enabled) Color(0x80FFFFFF) else Line, shape)
+            .clickable(enabled = enabled, interactionSource = src, indication = null) { onClick() }
             .padding(horizontal = 16.dp, vertical = 13.dp),
         contentAlignment = Alignment.Center
-    ) { T(label, 13, if (enabled) Color(0xFF0B0E14) else Muted, true) }
+    ) { T(label, 13, if (enabled) Color(0xFF061018) else Muted, true) }
 }
 
 @Composable
@@ -117,8 +148,8 @@ fun Pill(label: String, color: Color, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
-            .border(1.dp, Line, RoundedCornerShape(50))
-            .background(Panel2)
+            .background(GlassFill)
+            .border(1.dp, GlassEdge, RoundedCornerShape(50))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) { T(label, 11, color, true) }
@@ -141,8 +172,8 @@ fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
     Box(
         modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(PanelC)
-            .border(1.dp, Line, RoundedCornerShape(16.dp))
+            .background(GlassFill)
+            .border(1.dp, GlassEdge, RoundedCornerShape(16.dp))
             .padding(12.dp)
     ) {
         Column {

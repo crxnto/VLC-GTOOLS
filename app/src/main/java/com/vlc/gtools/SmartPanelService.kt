@@ -1,6 +1,5 @@
 package com.vlc.gtools
 
-import android.annotation.SuppressLint
 import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -10,6 +9,15 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -64,14 +72,24 @@ class SmartPanelService : Service() {
         private val saved = SavedStateRegistryController.create(this)
         override val lifecycle: Lifecycle get() = reg
         override val savedStateRegistry: SavedStateRegistry get() = saved.savedStateRegistry
-        fun create() { saved.performRestore(null); reg.handleLifecycleEvent(Lifecycle.Event.ON_CREATE) }
-        fun destroy() { reg.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY) }
+        fun create() {
+            saved.performRestore(null)
+            reg.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+            reg.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            reg.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        fun destroy() {
+            reg.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            reg.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            reg.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        }
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var wm: WindowManager
     private var root: ComposeView? = null
     private var owner: OverlayOwner? = null
+    private var lp: WindowManager.LayoutParams? = null
     private val main = Handler(Looper.getMainLooper())
     private var mode by mutableStateOf(COLLAPSED)
     private var statTemp by mutableStateOf("--")
@@ -120,31 +138,9 @@ class SmartPanelService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = 24; y = 180
         }
+        lp = params
         wm.addView(root, params)
-        attachDrag(params)
         main.postDelayed(ticker, 1000)
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun attachDrag(params: WindowManager.LayoutParams) {
-        val v = root ?: return
-        var downX = 0f; var downY = 0f; var px = 0; var py = 0; var moved = false
-        v.setOnTouchListener { _, e ->
-            when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; px = params.x; py = params.y; moved = false; true }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (e.rawX - downX).toInt(); val dy = (e.rawY - downY).toInt()
-                    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) {
-                        moved = true
-                        params.x = px + dx; params.y = py + dy
-                        try { wm.updateViewLayout(v, params) } catch (_: Throwable) {}
-                    }
-                    true
-                }
-                MotionEvent.ACTION_UP -> { if (!moved) toggle(); true }
-                else -> false
-            }
-        }
     }
 
     private fun toggle() {
@@ -182,50 +178,70 @@ class SmartPanelService : Service() {
         super.onDestroy()
     }
 
+    private fun moveBy(dx: Float, dy: Float) {
+        val v = root ?: return
+        val l = lp ?: return
+        l.x += dx.toInt(); l.y += dy.toInt()
+        try { wm.updateViewLayout(v, l) } catch (_: Throwable) {}
+    }
+
     @Composable
     private fun PanelOverlay() {
+        val drag = Modifier.pointerInput(Unit) {
+            detectDragGestures { change, d -> change.consume(); moveBy(d.x, d.y) }
+        }
         if (mode == COLLAPSED) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Brush.linearGradient(listOf(Color(0xFF10141D), Color(0xFF161B26))))
-                    .border(1.dp, Accent, RoundedCornerShape(50))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
+                    .size(58.dp)
+                    .then(drag)
+                    .clip(CircleShape)
+                    .border(2.dp, GlassEdge, CircleShape)
+                    .clickable { toggle() }
             ) {
-                Text("VT", color = Accent, fontSize = 15.sp, fontWeight = FontWeight.Black)
+                Image(painterResource(R.drawable.ic_fg), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         } else {
-            Column(
+            val shape = RoundedCornerShape(22.dp)
+            Box(
                 Modifier
-                    .padding(4.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color(0xF010141D))
-                    .border(1.dp, Accent, RoundedCornerShape(18.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .width(286.dp)
+                    .clip(shape)
+                    .border(1.dp, GlassEdge, shape)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("SMART PANEL", color = Accent, fontSize = 11.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
-                    Box(Modifier.weight(1f))
-                    Text("—", color = Muted, fontSize = 13.sp, modifier = Modifier.clickable { toggle() }.padding(4.dp))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniStat("TEMP", statTemp, Modifier.weight(1f))
-                    MiniStat("BATT", statBatt, Modifier.weight(1f))
-                    MiniStat("RAM", statRam, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniBtn("BOOST", Accent, Modifier.weight(1f)) { boost() }
-                    MiniBtn("PLAY", Color(0xFF39D98A), Modifier.weight(1f)) { launchGame() }
-                    MiniBtn("RAM", Color(0xFF9AA6BF), Modifier.weight(1f)) { runSh("pm trim-caches 2000M; am kill-all", "RAM cleaned") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MiniBtn("DND", Color(0xFF9AA6BF), Modifier.weight(1f)) { runSh("cmd notification set_dnd on", "DND on") }
-                    MiniBtn("ANIM OFF", Color(0xFF9AA6BF), Modifier.weight(1f)) {
-                        runSh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0", "Animations off")
+                Image(
+                    painterResource(R.drawable.ic_fg), null,
+                    Modifier.matchParentSize(), contentScale = ContentScale.Crop
+                )
+                Box(
+                    Modifier.matchParentSize().background(
+                        Brush.verticalGradient(listOf(Color(0xCC060A16), Color(0xE6060A16)))
+                    )
+                )
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = drag) {
+                        Text("VLC GTOOLS", color = Accent, fontSize = 12.sp, fontFamily = Mono, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+                        Box(Modifier.weight(1f))
+                        Text("MINIMIZE", color = Muted, fontSize = 10.sp, fontFamily = Mono, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable { toggle() }.padding(horizontal = 8.dp, vertical = 4.dp))
                     }
-                    MiniBtn("CLOSE", Color(0xFFFF6B6B), Modifier.weight(1f)) { stopSelf() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MiniStat("TEMP", statTemp, Modifier.weight(1f))
+                        MiniStat("BATT", statBatt, Modifier.weight(1f))
+                        MiniStat("RAM", statRam, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MiniBtn("BOOST", Accent, Modifier.weight(1f)) { boost() }
+                        MiniBtn("PLAY", Good, Modifier.weight(1f)) { launchGame() }
+                        MiniBtn("CLEAN RAM", Accent2, Modifier.weight(1f)) { runSh("pm trim-caches 2000M; am kill-all", "RAM cleaned") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MiniBtn("DND", Color.White, Modifier.weight(1f)) { runSh("cmd notification set_dnd on", "DND on") }
+                        MiniBtn("NO ANIM", Color.White, Modifier.weight(1f)) {
+                            runSh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0", "Animations off")
+                        }
+                        MiniBtn("CLOSE", Color(0xFFFF6B6B), Modifier.weight(1f)) { stopSelf() }
+                    }
                 }
             }
         }
@@ -233,29 +249,31 @@ class SmartPanelService : Service() {
 
     @Composable
     private fun MiniStat(label: String, value: String, modifier: Modifier = Modifier) {
+        val shape = RoundedCornerShape(14.dp)
         Box(
             modifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF161B26))
-                .border(1.dp, Color(0xFF232B3B), RoundedCornerShape(12.dp))
-                .padding(8.dp)
+                .clip(shape)
+                .background(GlassFill)
+                .border(1.dp, GlassEdge, shape)
+                .padding(horizontal = 8.dp, vertical = 7.dp)
         ) {
             Column {
                 Text(label, color = Muted, fontSize = 8.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
-                Text(value, color = Color(0xFFE8ECF4), fontSize = 12.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
+                Text(value, color = Color.White, fontSize = 12.sp, fontFamily = Mono, fontWeight = FontWeight.Bold)
             }
         }
     }
 
     @Composable
     private fun MiniBtn(label: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+        val shape = RoundedCornerShape(14.dp)
         Box(
             modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(color.copy(alpha = 0.15f))
-                .border(1.dp, color, RoundedCornerShape(10.dp))
+                .clip(shape)
+                .background(Brush.verticalGradient(listOf(color.copy(alpha = 0.32f), color.copy(alpha = 0.10f))))
+                .border(1.dp, color.copy(alpha = 0.8f), shape)
                 .clickable { onClick() }
-                .padding(vertical = 9.dp),
+                .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) { Text(label, color = color, fontSize = 10.sp, fontFamily = Mono, fontWeight = FontWeight.Bold) }
     }
